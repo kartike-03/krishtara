@@ -6,8 +6,10 @@
     "products_services": "KISHTARA Marketing OS: an AI marketing department. A CMO agent plans the work, specialist agents produce it, and a person approves anything before it goes out. It is not on sale yet.",
     "objectives": "Grow the KISHTARA Instagram page organically to 10,000-15,000 relevant followers, making KISHTARA the first successful customer of its own Marketing OS.",
     "current_channels": "Instagram",
-    "budget": "No paid advertising and no paid tools. Organic growth only.",
+    "budget": "No paid advertising. Organic growth only. The only paid tool is a Claude subscription.",
     "constraints": "One post and one Reel per day. Published by hand. Do not claim customers, results or availability that KISHTARA does not have.",
-    "approval_preferences": "A person approves every post and Reel before it is published."
+    "approval_preferences": "A person approves every post and Reel before it is published.",
+    "target_audience": "Founders, entrepreneurs, small business owners, digital marketing agencies, social media managers, and content creators who want to use AI agents to automate and improve their marketing operations. Our audience is interested in AI marketing automation, AI agents, social media growth, content creation, marketing systems, and business productivity. They want practical solutions to reduce marketing workload, create better content, and grow their businesses without hiring a large marketing team.",
+    "brand_voice": "Clear, practical, intelligent, modern, honest, and confident. KISHTARA communicates like an expert AI marketing strategist who explains complex AI concepts in simple language. Content should be educational, actionable, and engaging. Avoid exaggerated claims, fake results, generic motivational content, excessive jargon, and hype. Use strong hooks, concise explanations, practical examples, and compelling but honest calls to action. The brand should feel premium, innovative, and trustworthy."
   }
 }

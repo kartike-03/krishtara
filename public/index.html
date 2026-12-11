@@ -161,6 +161,7 @@ function workStatus(project) {
 function contentBody(i) {
   const d = i.draft;
   if (!d) return [h("p", null, i.plan.angle), h("p", { className: "soft" }, "Not written yet.")];
+  const facts = [...new Set(JSON.stringify(d).match(/\{\{.*?\}\}/g))];
   return [
     h("p", null, h("strong", null, "Hook: "), d.hook),
     h("div", { className: "scroll" }, h("table", null, h("tr", null, [d.format === "reel" ? "Shot" : "Visual", "Words"].map((t) => h("th", null, t))), d.script.map((s) => h("tr", null, h("td", null, s.visual), h("td", null, s.text))))),
@@ -168,6 +169,7 @@ function contentBody(i) {
     h("p", null, h("strong", null, "Call to action: "), d.cta),
     h("h3", null, "Creative brief"), markdown(d.creative_brief),
     h("p", null, h("strong", null, "Alt text: "), d.alt_text),
+    facts.length > 0 && h("p", { className: "error" }, "Still needs facts from you: " + facts.join(", ")),
     i.review && h("p", { className: i.review.startsWith("Open") ? "error" : "soft" }, "Brand check: " + i.review),
   ];
 }
