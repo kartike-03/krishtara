@@ -9,7 +9,7 @@ import { SpecialistResult, type Draft } from "../src/domain.ts";
 
 const START = "2026-12-14";
 const METRICS = { reach: 200, views: 300, likes: 10, comments: 2, saves: 5, shares: 3, follows: 4 };
-const draftOf = (over: Partial<Draft> = {}): Draft => ({ format: "single_image", hook: "Hook", script: [{ seconds: 3, visual: "v", voiceover: "Hook", on_screen_text: "Hook" }, { seconds: 22, visual: "v", voiceover: "words here", on_screen_text: "t" }], takeaway: "Do it", caption: "Caption", cta: "Follow", hashtags: ["#ai"], creative_brief: "b", alt_text: "a", ...over });
+const draftOf = (over: Partial<Draft> = {}): Draft => ({ format: "single_image", template: over.format === "reel" ? "reel_cover" : "quote_insight", keywords: ["Hook"], hook: "Hook", script: [{ seconds: 3, visual: "v", voiceover: "Hook", on_screen_text: "Hook" }, { seconds: 22, visual: "v", voiceover: "words here", on_screen_text: "t" }], takeaway: "Do it", caption: "Caption", cta: "Follow", hashtags: ["#ai"], creative_brief: "b", alt_text: "a", ...over });
 const PILLARS = "AI agents: 30%\nTutorials: 25%\nGrowth: 20%\nBuild-in-Public: 15%\nFuture: 10%";
 const idea = (slot: string) => ({ slot, topic: `Topic ${slot}`, goal: "follows", angle: "x", takeaway: "y", relevance: "z" });
 
@@ -150,7 +150,7 @@ test("growth numbers are calculated from entries, and reports need data", async 
 
 test("lint catches format and length problems", () => {
   assert.deepEqual(lint("POST", draftOf()), []);
-  assert.equal(lint("REEL", draftOf({ caption: "x".repeat(2300) })).length, 2);
+  assert.equal(lint("REEL", draftOf({ caption: "x".repeat(2300) })).length, 3); // length, format and template
   const reel = (seconds: number[], voiceover = "ok") => draftOf({ format: "reel", script: seconds.map((s) => ({ seconds: s, visual: "v", voiceover, on_screen_text: "t" })) });
   assert.deepEqual(lint("REEL", reel([2, 23])), []);
   assert.match(lint("REEL", reel([2, 50])).join(), /20 to 40/);

@@ -9,7 +9,13 @@ import { claudeCodeLlm, claudeCodeStatus } from "./claude-code.ts";
 import { ContentAction, CHECKLIST, actOnContent, instagramState, runReport, runWeek, startReport, startWeek } from "./instagram.ts";
 import { createApiLlm, type Llm } from "./llm.ts";
 import { Conflict, NotFound, Store } from "./store.ts";
+import { draftPreview, palette, templateGallery } from "./visual.ts";
 
+/** The only files served from brand/. */
+const ASSETS: Record<string, string> = Object.fromEntries([
+  ["logo-mark.png", "image/png"],
+  ...["playfair-display-latin-600-normal", "playfair-display-latin-600-italic", "inter-latin-400-normal", "inter-latin-600-normal"].map((f) => [`${f}.woff2`, "font/woff2"]),
+]);
 const MAX_BODY = 1_000_000;
 class BadRequest extends Error {
   readonly status: number;
@@ -51,6 +57,19 @@ type EngineStatus = () => Promise<{ ready: boolean; label: string }>;
 
 export function createApp(store: Store, llm: Llm, engine: EngineStatus = async () => ({ ready: true, label: "Scripted test model" })) {
   const page = () => readFileSync(new URL("../public/index.html", import.meta.url));
+
+  /** /visuals/:client/templates shows all templates, /visuals/:client/:item one draft in its template. */
+  function visuals(path: string) {
+    const [, , clientId = "", item = "", ...rest] = path.split("/");
+    if (rest.length) throw new NotFound("Not found");
+    const client = store.client(clientId);
+    const colours = palette(client.brandBrain().brain);
+    if (!colours) throw new Conflict("The Brand Brain has no complete colour palette yet");
+    if (item === "templates") return templateGallery(colours);
+    const { draft } = client.contentItem(item);
+    if (!draft?.template) throw new NotFound("This draft has no template");
+    return draftPreview(draft, colours);
+  }
 
   async function route(req: IncomingMessage): Promise<unknown> {
     const path = new URL(req.url ?? "/", "http://localhost").pathname;
@@ -139,6 +158,21 @@ export function createApp(store: Store, llm: Llm, engine: EngineStatus = async (
           "content-security-policy": "default-src 'self'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; frame-ancestors 'none'",
         });
         return res.end(page());
+      }
+      const path = new URL(req.url ?? "/", "http://localhost").pathname;
+      const asset = path.startsWith("/brand/") ? path.slice(7) : "";
+      if (req.method === "GET" && Object.hasOwn(ASSETS, asset)) {
+        res.writeHead(200, { "content-type": ASSETS[asset]!, "cache-control": "max-age=3600" });
+        return res.end(readFileSync(new URL(`../brand/${asset.endsWith(".woff2") ? "fonts/" : ""}${asset}`, import.meta.url)));
+      }
+      if (req.method === "GET" && path.startsWith("/visuals/")) {
+        const html = visuals(path);
+        res.writeHead(200, {
+          "content-type": "text/html; charset=utf-8",
+          "cache-control": "no-store",
+          "content-security-policy": "default-src 'none'; img-src 'self'; font-src 'self'; style-src 'unsafe-inline'; frame-ancestors 'self'",
+        });
+        return res.end(html);
       }
       send(200, await route(req));
     } catch (error) {

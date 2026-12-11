@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { TEMPLATE_IDS } from "./visual.ts";
 
 export const TASK_STATUSES = [
   "PENDING",
@@ -97,6 +98,8 @@ export type PlanItem = z.infer<typeof PlanItem>;
 
 export const Draft = z.object({
   format: z.enum(["single_image", "carousel", "reel"]),
+  template: z.enum(TEMPLATE_IDS).describe("The brand template this uses."),
+  keywords: z.array(z.string()).describe("1 to 6 short words or phrases to emphasise, copied exactly from the on-screen text."),
   hook: z.string().describe("The first line or the first two seconds."),
   script: z.array(z.object({
     seconds: z.number().describe("Length of the scene. 0 for feed posts."),
@@ -108,7 +111,7 @@ export const Draft = z.object({
   caption: z.string().describe("The complete caption, without the hashtags."),
   cta: z.string().describe("The call to action, which must also appear in the caption or the script."),
   hashtags: z.array(z.string()),
-  creative_brief: z.string().describe("How to make it with a phone and free tools: layout, colours, type, shots, cover."),
+  creative_brief: z.string().describe("What is specific to this piece, made with a phone and free tools: diagrams, shots, screen recordings, editing. Size, colours, fonts, margins and logo placement are added from the template."),
   alt_text: z.string(),
 });
 export type Draft = z.infer<typeof Draft>;

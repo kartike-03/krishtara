@@ -4,6 +4,7 @@ import { BRAND_BRAIN_FIELDS, Draft, Metrics, PlanItem, type BrandField } from ".
 import { explainError, type Llm } from "./llm.ts";
 import { runSpecialist } from "./specialist.ts";
 import { Conflict, type ClientStore, type ContentItem } from "./store.ts";
+import { palette, TEMPLATES, visualSpec, type Palette } from "./visual.ts";
 
 export const GOAL = { min: 10_000, max: 15_000 };
 export const CHECKLIST = [
@@ -21,7 +22,10 @@ const RULES = `Instagram rules:
 - Take examples from marketing work: a founder's launch, an agency's client report, a social media manager's calendar, a creator's script. No bakeries, groomers, opening hours or other general small-business templates.
 - Follow the content restrictions in the Brand Brain.
 - Say only what the Brand Brain states about KISHTARA's features. Build-in-public pieces may use only facts from Development progress, and must not add events, numbers or lessons to them.
-- If the Brand Brain has no visual identity, use one plain, consistent layout and say that brand colours and fonts are still to be set.
+- Follow the brand guidelines and visual identity in the Brand Brain. Choose one template per piece: ${Object.entries(TEMPLATES).map(([id, t]) => `${id} (${t.use})`).join("; ")}. Every Reel uses reel_cover, and no feed post does.
+- The template already sets the size, HEX colours, fonts, margins and logo, and they are added to the brief automatically. Never describe other colours, fonts or sizes. In visual directions say burgundy, ivory or charcoal, never black or white.
+- On a slide, the first line is the headline. Leave a blank line between blocks. Write comparison rows as "A | B", and put a prompt to copy in double quotes as its own block. Keep a slide under 60 words.
+- No generic AI imagery such as robots, glowing brains or circuit patterns, no decorative gradients, and no clutter.
 - Organic growth only. No bought followers, follow-for-follow, engagement pods or misleading bait.
 - Never invent statistics, customers, testimonials, results or product features.
 - Everything must be producible by one person with a phone and free tools.
@@ -37,13 +41,21 @@ const SEASONAL = /\b(holidays?|christmas|xmas|festive|new year'?s?|year[- ]end|e
 const seasonal = (pillar: string, value: unknown) => (/build[- ]in[- ]public/i.test(pillar) ? undefined : JSON.stringify(value).match(SEASONAL)?.[0]);
 
 /** Checks that do not need a model. */
-export function lint(kind: ContentItem["kind"], d: Draft, pillar = ""): string[] {
+export function lint(kind: ContentItem["kind"], d: Draft, pillar = "", colours: Palette | null = null): string[] {
   const problems: string[] = [];
   const full = `${d.caption}\n\n${d.hashtags.join(" ")}`;
   if (full.length > 2200) problems.push(`Caption and hashtags are ${full.length} characters. The limit is 2,200.`);
   if (d.hashtags.length > 5) problems.push(`There are ${d.hashtags.length} hashtags. The limit is 5.`);
   if (![d.hook, d.caption, d.cta, d.takeaway, d.creative_brief].every((t) => t.trim()) || !d.script.length) problems.push("The hook, caption, call to action, takeaway, visual direction or script is missing.");
   if ((kind === "REEL") !== (d.format === "reel")) problems.push(`The format is ${d.format}, but this is a ${kind === "REEL" ? "Reel" : "feed post"}.`);
+  if ((kind === "REEL") !== (d.template === "reel_cover")) problems.push(`The ${TEMPLATES[d.template].name} template does not fit a ${kind === "REEL" ? "Reel" : "feed post"}.`);
+  const visuals = [d.creative_brief, ...d.script.map((s) => s.visual)].join("\n");
+  const foreign = colours && visuals.match(/#[0-9a-f]{6}\b/gi)?.find((hex) => !Object.values(colours).includes(hex.toUpperCase()));
+  if (foreign) problems.push(`The visual direction uses ${foreign}, which is not a brand colour.`);
+  const plain = colours && visuals.match(/\b(black|white) (background|text|type|headline|card|end card|slide)\b/i)?.[0];
+  if (plain) problems.push(`The visual direction says "${plain}". Use burgundy, ivory or charcoal.`);
+  const crowded = kind === "POST" ? d.script.findIndex((s) => s.on_screen_text.split(/\s+/).length > 75) : -1;
+  if (crowded >= 0) problems.push(`Slide ${crowded + 1} has too much text to read on a phone.`);
   const word = seasonal(pillar, d);
   if (word) problems.push(`It mentions "${word}". Seasonal content is not allowed.`);
   if (kind === "REEL" && d.script.length) {
@@ -235,13 +247,13 @@ async function review(ask: Ask, store: ClientStore, start: string, mayRevise: bo
   const { data } = await ask(
     "brand_guardian",
     `Brand check of ${items.length} item(s), week from ${start}`,
-    "Check every item against the Brand Brain and the rules. Use revise only for a real problem: not clearly about AI marketing or KISHTARA, an unsupported claim or feature, the wrong voice, a broken rule or a weak hook. Say exactly what to change. For a pass, findings can be empty.",
+    "Check every item against the Brand Brain and the rules. Use revise only for a real problem: not clearly about AI marketing or KISHTARA, an unsupported claim or feature, the wrong voice, a broken rule, a visual direction that breaks the visual identity, or a weak hook. Say exactly what to change. For a pass, findings can be empty.",
     { items: items.map(({ id, kind, plan, draft, feedback }) => ({ id, kind, plan, draft, person_asked_for: feedback })) },
     z.object({ reviews: z.array(z.object({ id: z.string(), verdict: z.enum(["pass", "revise"]), findings: z.string() })) }),
   );
   for (const item of items) {
     const found = data.reviews.find((r) => r.id === item.id);
-    const problems = lint(item.kind, item.draft!, item.plan.pillar);
+    const problems = lint(item.kind, item.draft!, item.plan.pillar, palette(store.brandBrain().brain));
     if (!found) problems.push("The Brand Guardian did not check this item.");
     else if (found.verdict === "revise") problems.push(found.findings);
     const findings = problems.join("\n");
@@ -347,9 +359,15 @@ export async function runReport(llm: Llm, store: ClientStore, projectId: string)
   }
 }
 
+/** The exact brand values for a brief. Calculated when shown, so it always matches the current Brand Brain. */
+function specOf(store: ClientStore, { draft }: ContentItem) {
+  const colours = palette(store.brandBrain().brain);
+  return colours && draft?.template ? visualSpec(draft.template, colours, draft.script.length) : null;
+}
+
 export const instagramState = (store: ClientStore) => ({
   weeks: store.listWeeks(),
-  items: store.listContent(),
+  items: store.listContent().map((i) => ({ ...i, visual_spec: specOf(store, i) })),
   followers: store.followers(),
   performance: performance(store),
   reports: store.listReports(),

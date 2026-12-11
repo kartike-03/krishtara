@@ -43,6 +43,7 @@ td.num { text-align: right; font-variant-numeric: tabular-nums; }
 h2 { font-size: 17px; margin: 24px 0 8px; }
 .card > .row { margin-top: 12px; }
 [hidden] { display: none !important; }
+.preview { width: 100%; border: 0; display: block; margin: 8px 0; }
 input[type=checkbox] { width: auto; }
 label.check { font-weight: 400; margin: 4px 0; }
 .tag.FAILED, .tag.BLOCKED, .tag.REJECTED { color: var(--bad); }
@@ -158,6 +159,8 @@ function workStatus(project) {
   }
   return project?.error && h("p", { className: "error" }, project.error);
 }
+// Loaded only when its card is open, and shows the words in the brand template, not the finished artwork.
+const preview = (id, height, title) => h("iframe", { src: `/visuals/${clientId}/${id}`, title, loading: "lazy", height, className: "preview" });
 function contentBody(i) {
   const d = i.draft;
   if (!d) return [h("p", null, i.plan.angle), h("p", { className: "soft" }, "Not written yet.")];
@@ -170,7 +173,7 @@ function contentBody(i) {
     h("p", null, h("strong", null, "Takeaway: "), d.takeaway),
     h("h3", null, "Caption"), markdown(d.caption), h("p", { className: "soft" }, d.hashtags.map((t) => "#" + t.replace(/^#/, "")).join(" ")),
     h("p", null, h("strong", null, "Call to action: "), d.cta),
-    h("h3", null, "Creative brief"), markdown(d.creative_brief),
+    h("h3", null, "Visual brief"), i.visual_spec ? [markdown(i.visual_spec), preview(i.id, d.format === "reel" ? 540 : 400, "Layout preview")] : h("p", { className: "soft" }, "No brand template yet."), markdown(d.creative_brief),
     h("p", null, h("strong", null, "Alt text: "), d.alt_text),
     facts.length > 0 && h("p", { className: "error" }, "Still needs facts from you: " + facts.join(", ")),
     i.review && h("p", { className: i.review.startsWith("Open") ? "error" : "soft" }, "Brand check: " + i.review),
@@ -300,7 +303,8 @@ const DRAW = {
         const changed = Object.fromEntries(Object.entries(inputs).map(([k, el]) => [k, el.value.trim()]).filter(([k, v]) => v !== (state.brain[k] ?? "")));
         if (Object.keys(changed).length) await api(`clients/${clientId}/brain`, "PUT", changed);
         await refresh(true);
-      }) }, Object.entries(meta.fields).map(([k, name]) => h("label", null, name, (inputs[k] = h("textarea", { rows: 2, value: state.brain[k] ?? "" })))), h("button", { className: "primary" }, "Save Brand Brain"))];
+      }) }, Object.entries(meta.fields).map(([k, name]) => h("label", null, name, (inputs[k] = h("textarea", { rows: 2, value: state.brain[k] ?? "" })))), h("button", { className: "primary" }, "Save Brand Brain")),
+      /Deep burgundy:\s*#/i.test(state.brain.brand_guidelines ?? "") && [h("h2", null, "Instagram templates"), h("p", { className: "soft" }, "These use the colours saved in the brand guidelines above."), preview("templates", 640, "Instagram templates")]];
   },
   activity: () => [h("h1", null, "Activity"), h("p", { className: "soft" }, "The latest 200 entries of the permanent audit log."), h("div", { className: "scroll" }, h("table", null,
     h("tr", null, ["Time", "Who", "Event", "Detail"].map((t) => h("th", null, t))),
