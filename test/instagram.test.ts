@@ -2,15 +2,16 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { claudeArgs, claudeCodeEnv, parseOutput, transcript } from "../src/claude-code.ts";
 import { CMO_TOOL_NAMES } from "../src/cmo.ts";
-import { actOnContent, addDays, ContentAction, lint, performance, runReport, runWeek, startReport, startWeek } from "../src/instagram.ts";
+import { actOnContent, addDays, ContentAction, lint, parsePillars, performance, pillarSlots, runReport, runWeek, startReport, startWeek } from "../src/instagram.ts";
 import { strictTool, type Llm } from "../src/llm.ts";
 import { Store } from "../src/store.ts";
 import { SpecialistResult, type Draft } from "../src/domain.ts";
 
 const START = "2026-12-14";
 const METRICS = { reach: 200, views: 300, likes: 10, comments: 2, saves: 5, shares: 3, follows: 4 };
-const draftOf = (over: Partial<Draft> = {}): Draft => ({ format: "single_image", hook: "Hook", script: [{ visual: "v", text: "t" }], caption: "Caption", cta: "Follow", hashtags: ["#ai"], creative_brief: "b", alt_text: "a", ...over });
-const planItem = (topic: string) => ({ topic, pillar: "Build in public", goal: "follows", angle: "x" });
+const draftOf = (over: Partial<Draft> = {}): Draft => ({ format: "single_image", hook: "Hook", script: [{ seconds: 3, visual: "v", voiceover: "Hook", on_screen_text: "Hook" }, { seconds: 22, visual: "v", voiceover: "words here", on_screen_text: "t" }], takeaway: "Do it", caption: "Caption", cta: "Follow", hashtags: ["#ai"], creative_brief: "b", alt_text: "a", ...over });
+const PILLARS = "AI agents: 30%\nTutorials: 25%\nGrowth: 20%\nBuild-in-Public: 15%\nFuture: 10%";
+const idea = (slot: string) => ({ slot, topic: `Topic ${slot}`, goal: "follows", angle: "x", takeaway: "y", relevance: "z" });
 
 /** Answers like each specialist. `change` can alter or replace the data an agent returns. */
 function fakeAgents(change: (agent: string, data: any, inputs: any) => any = (_, d) => d) {
@@ -21,10 +22,10 @@ function fakeAgents(change: (agent: string, data: any, inputs: any) => any = (_,
     const inputs = JSON.parse(task.required_inputs);
     calls.push({ agent, inputs });
     const data: any = {
-      "Marketing Strategist": () => ({ strategy: "Be useful", days: inputs.dates.map((date: string) => ({ date, post: planItem(`P ${date}`), reel: planItem(`R ${date}`) })) }),
+      "Marketing Strategist": () => ({ strategy: "Be useful", ideas: (inputs.slots ?? inputs.rejected).map((s: any) => idea(s.slot)) }),
       Copywriter: () => ({ drafts: inputs.items.map((i: any) => ({ id: i.id, draft: draftOf() })) }),
       "Video Producer": () => ({ drafts: inputs.items.map((i: any) => ({ id: i.id, draft: draftOf({ format: "reel" }) })) }),
-      "Brand Guardian": () => ({ reviews: inputs.items.map((i: any) => ({ id: i.id, verdict: "pass", findings: "" })) }),
+      "Brand Guardian": () => inputs.topics ? { checks: inputs.topics.map((t: any) => ({ slot: t.slot, belongs: true, problem: "" })) } : ({ reviews: inputs.items.map((i: any) => ({ id: i.id, verdict: "pass", findings: "" })) }),
       "Marketing Analytics Agent": () => ({ report: "Keep Reels" }),
     }[agent]!();
     const input = { status: "COMPLETED", output: "Done", evidence: [], issues: [], recommendations: [], next_action: "", data: change(agent, data, inputs) };
@@ -34,7 +35,7 @@ function fakeAgents(change: (agent: string, data: any, inputs: any) => any = (_,
 }
 function setup() {
   const store = new Store(":memory:");
-  const client = store.createClient("KISHTARA", { products_services: "a", objectives: "b", target_audience: "c", brand_voice: "d" });
+  const client = store.createClient("KISHTARA", { products_services: "a", objectives: "b", target_audience: "c", brand_voice: "d", positioning: "e", content_pillars: PILLARS });
   const week = async (llm: Llm) => {
     startWeek(client, START);
     await runWeek(llm, client, START);
@@ -44,7 +45,7 @@ function setup() {
 }
 const statuses = (c: ReturnType<typeof setup>["client"]) => c.listContent().map((i) => i.status);
 
-test("a week becomes one post and one Reel per day in the approval queue, in 4 calls", async () => {
+test("a week becomes one post and one Reel per day in the approval queue, in 5 calls", async () => {
   const { client, week } = setup();
   const { llm, calls } = fakeAgents();
   assert.equal((await week(llm)).status, "IDLE");
@@ -52,12 +53,12 @@ test("a week becomes one post and one Reel per day in the approval queue, in 4 c
   assert.equal(items.length, 14);
   for (let d = 0; d < 7; d++) assert.deepEqual(items.filter((i) => i.date === addDays(START, d)).map((i) => i.kind).sort(), ["POST", "REEL"]);
   assert.ok(items.every((i) => i.status === "AWAITING_APPROVAL" && i.draft && i.review === "Passed"));
-  assert.equal(calls.length, 4);
+  assert.equal(calls.length, 5);
 });
 
 test("planning needs the essential Brand Brain facts and refuses overlapping weeks", async () => {
   const { store, client, week } = setup();
-  assert.throws(() => startWeek(store.createClient("Empty"), START), /Target audience, Brand voice/);
+  assert.throws(() => startWeek(store.createClient("Empty"), START), /Target audience, Brand positioning, Content pillars.*, Brand voice/);
   await week(fakeAgents().llm);
   assert.throws(() => startWeek(client, addDays(START, 3)), /already covers/);
   startWeek(client, addDays(START, 7));
@@ -68,13 +69,13 @@ test("failed checks get one revision, then a person sees what is still wrong", a
   const tooMany = ["#a", "#b", "#c", "#d", "#e", "#f"];
   const { llm, calls } = fakeAgents((agent, data, inputs) => {
     if (agent === "Copywriter") data.drafts[0].draft.hashtags = tooMany; // never fixed
-    if (agent === "Brand Guardian" && inputs.items.length === 14) data.reviews.at(-1).verdict = "revise"; // fixed after feedback
+    if (agent === "Brand Guardian" && inputs.items?.length === 14) data.reviews.at(-1).verdict = "revise"; // fixed after feedback
     return data;
   });
   await week(llm);
   assert.deepEqual(new Set(statuses(client)), new Set(["AWAITING_APPROVAL"]));
   assert.equal(client.listContent().filter((i) => i.review?.startsWith("Open problems: There are 6 hashtags")).length, 1);
-  assert.equal(calls.length, 7);
+  assert.equal(calls.length, 8);
   assert.equal(calls.at(-1)!.inputs.items.length, 2, "only changed items are checked again");
 });
 
@@ -150,6 +151,59 @@ test("growth numbers are calculated from entries, and reports need data", async 
 test("lint catches format and length problems", () => {
   assert.deepEqual(lint("POST", draftOf()), []);
   assert.equal(lint("REEL", draftOf({ caption: "x".repeat(2300) })).length, 2);
+  const reel = (seconds: number[], voiceover = "ok") => draftOf({ format: "reel", script: seconds.map((s) => ({ seconds: s, visual: "v", voiceover, on_screen_text: "t" })) });
+  assert.deepEqual(lint("REEL", reel([2, 23])), []);
+  assert.match(lint("REEL", reel([2, 50])).join(), /20 to 40/);
+  assert.match(lint("REEL", reel([10, 15])).join(), /first scene/);
+  assert.match(lint("REEL", reel([2, 20], "word ".repeat(60))).join(), /too much/);
+  assert.match(lint("POST", draftOf({ caption: "Happy holidays" })).join(), /Seasonal/);
+  assert.deepEqual(lint("POST", draftOf({ caption: "Our AI proposed a holiday post" }), "KISHTARA Build-in-Public"), []);
+});
+
+test("the pillar mix follows the Brand Brain, not the model", async () => {
+  const pillars = parsePillars(PILLARS);
+  const slots = pillarSlots(START, pillars);
+  assert.deepEqual(pillars.map((p) => slots.filter((s) => s.pillar === p.name).length), [4, 4, 3, 2, 1]);
+  assert.ok(slots.every((s, i) => s.pillar !== slots[i - 1]?.pillar));
+  assert.throws(() => parsePillars("A: 50%\nB: 40%"), /add up to 90%/);
+  assert.throws(() => parsePillars("Some ideas"), /Name: 30%/);
+  const { client, week } = setup();
+  await week(fakeAgents().llm);
+  assert.deepEqual(client.listContent().map((i) => i.plan.pillar), slots.map((s) => s.pillar));
+});
+
+test("off-brand topics are replaced before anything is written", async () => {
+  const { client, week } = setup();
+  const { llm, calls } = fakeAgents((agent, data, inputs) => {
+    if (agent === "Marketing Strategist" && inputs.slots) data.ideas[0].topic = "Four holiday customer messages"; // the Brand Guardian misses it, the word check does not
+    if (inputs.topics?.length === 14) Object.assign(data.checks[1], { belongs: false, problem: "Generic" });
+    return data;
+  });
+  assert.equal((await week(llm)).status, "IDLE");
+  const replace = calls[2]!;
+  assert.deepEqual(replace.inputs.rejected.map((r: any) => r.problem), ['Seasonal content ("holiday").', "Generic"]);
+  assert.ok(!client.listContent().some((i) => /holiday/.test(i.plan.topic)));
+
+  const stubborn = setup();
+  const bad = fakeAgents((_, data, inputs) => (inputs.topics && Object.assign(data.checks[0], { belongs: false, problem: "Generic" }), data));
+  const project = await stubborn.week(bad.llm);
+  assert.match(project.error!, /still off-brand/);
+  assert.equal(stubborn.client.listContent().length, 0);
+  assert.ok(!bad.calls.some((c) => c.agent === "Copywriter"));
+});
+
+test("a discarded week is kept aside and its reason reaches the next plan", async () => {
+  const { store, client, week } = setup();
+  await week(fakeAgents().llm);
+  client.discardWeek(START, "Too generic");
+  assert.equal(client.listContent().length, 0);
+  assert.equal((store.db.prepare("SELECT items FROM discarded_weeks").get() as any).items.includes("Caption"), true);
+  const { llm, calls } = fakeAgents();
+  await week(llm);
+  assert.equal(calls[0]!.inputs.discarded_weeks[0].reason, "Too generic");
+  assert.equal(client.listContent().length, 14);
+  actOnContent(client, client.listContent()[0]!.id, { action: "approve" });
+  assert.throws(() => client.discardWeek(START, "x"), /cannot be discarded/);
 });
 
 test("Claude Code runs without API keys, files, shell or local settings", () => {

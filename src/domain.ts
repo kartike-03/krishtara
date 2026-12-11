@@ -20,8 +20,11 @@ export const BRAND_BRAIN_FIELDS = {
   customer_personas: "Customer personas",
   pain_points: "Customer pain points",
   positioning: "Brand positioning",
+  content_pillars: "Content pillars (one per line, like Name: 30%)",
+  content_restrictions: "Content restrictions",
+  development_progress: "Development progress (true facts for build-in-public content)",
   brand_voice: "Brand voice",
-  brand_guidelines: "Brand guidelines",
+  brand_guidelines: "Brand guidelines and visual identity",
   objectives: "Marketing objectives",
   current_channels: "Current marketing channels",
   competitors: "Competitors",
@@ -84,17 +87,24 @@ export type SpecialistResult = z.infer<typeof SpecialistResult> & { data?: unkno
 // Instagram content. These are also sent to the model as schemas.
 export const PlanItem = z.object({
   topic: z.string(),
-  pillar: z.string().describe("The content pillar from the weekly strategy."),
+  pillar: z.string(),
   goal: z.enum(["reach", "saves", "shares", "follows", "comments"]),
   angle: z.string().describe("What makes this worth watching or saving for the target audience."),
+  takeaway: z.string().describe("The one thing the viewer can do or understand afterwards."),
+  relevance: z.string().describe("Why this belongs on an AI Marketing OS page and not on a general business page."),
 });
 export type PlanItem = z.infer<typeof PlanItem>;
 
 export const Draft = z.object({
   format: z.enum(["single_image", "carousel", "reel"]),
   hook: z.string().describe("The first line or the first two seconds."),
-  script: z.array(z.object({ visual: z.string(), text: z.string() }))
-    .describe("Reel: one entry per scene, with the timing in visual and the spoken words and on-screen text in text. Carousel: one entry per slide. Single image: one entry."),
+  script: z.array(z.object({
+    seconds: z.number().describe("Length of the scene. 0 for feed posts."),
+    visual: z.string().describe("Exactly what is shown."),
+    voiceover: z.string().describe("The spoken words. Empty for feed posts."),
+    on_screen_text: z.string().describe("The text on the slide or on screen."),
+  })).describe("One entry per Reel scene or carousel slide. A single image has one entry."),
+  takeaway: z.string().describe("The actionable takeaway, in one sentence."),
   caption: z.string().describe("The complete caption, without the hashtags."),
   cta: z.string().describe("The call to action, which must also appear in the caption or the script."),
   hashtags: z.array(z.string()),

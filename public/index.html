@@ -164,7 +164,10 @@ function contentBody(i) {
   const facts = [...new Set(JSON.stringify(d).match(/\{\{.*?\}\}/g))];
   return [
     h("p", null, h("strong", null, "Hook: "), d.hook),
-    h("div", { className: "scroll" }, h("table", null, h("tr", null, [d.format === "reel" ? "Shot" : "Visual", "Words"].map((t) => h("th", null, t))), d.script.map((s) => h("tr", null, h("td", null, s.visual), h("td", null, s.text))))),
+    (d.format === "reel"
+      ? table(["Seconds", "Visual", "Voiceover", "On screen"], d.script.map((s) => [s.seconds, s.visual, s.voiceover, s.on_screen_text]))
+      : table(["Slide", "Visual", "Text"], d.script.map((s, n) => [n + 1, s.visual, s.on_screen_text]))),
+    h("p", null, h("strong", null, "Takeaway: "), d.takeaway),
     h("h3", null, "Caption"), markdown(d.caption), h("p", { className: "soft" }, d.hashtags.map((t) => "#" + t.replace(/^#/, "")).join(" ")),
     h("p", null, h("strong", null, "Call to action: "), d.cta),
     h("h3", null, "Creative brief"), markdown(d.creative_brief),
@@ -212,13 +215,15 @@ const DRAW = {
     return [h("h1", null, "Instagram: one post and one Reel a day"),
       h("form", { className: "card", onsubmit: attempt((e) => run($("week").value)(e)) }, h("div", { className: "row" },
         field("New week starts", "week", { type: "date", value: next, defaultValue: next, required: true }), h("button", { className: "primary", disabled: busy }, "Plan and write the week")),
-        h("p", { className: "soft" }, "Takes several minutes and uses your Claude plan, usually 4 to 7 calls.")),
+        h("p", { className: "soft" }, "Takes several minutes and uses your Claude plan, usually 5 to 9 calls.")),
       weeks.map((w) => {
         const mine = items.filter((i) => i.week === w.start), project = projectOf(w.project_id);
         const unfinished = !mine.length || mine.some((i) => ["PLANNED", "DRAFTED", "NEEDS_REVISION", "REJECTED"].includes(i.status));
         return [h("h2", null, `Week from ${prettyDay(w.start)}`), workStatus(project),
           project.status !== "RUNNING" && unfinished && h("p", null, h("button", { className: "primary", disabled: busy, onclick: run(w.start) }, "Continue this week")),
-          w.strategy && details("strategy" + w.start, h("strong", null, "Strategy"), markdown(w.strategy)), mine.map(contentCard)];
+          w.strategy && details("strategy" + w.start, h("strong", null, "Strategy"), markdown(w.strategy)), mine.map(contentCard),
+          project.status !== "RUNNING" && !mine.some((i) => ["APPROVED", "PUBLISHED"].includes(i.status)) && details("discard" + w.start, h("span", { className: "soft" }, "Discard this week and plan it again"),
+            h("div", { className: "row" }, field("What was wrong? The next plan will avoid it", "why" + w.start, {}), h("button", { onclick: attempt(async () => { await api(`clients/${clientId}/discarded-weeks`, "POST", { start: w.start, reason: $("why" + w.start).value }); $("why" + w.start).value = ""; await refresh(true); }) }, "Discard week")))];
       }).flat()];
   },
   growth() {

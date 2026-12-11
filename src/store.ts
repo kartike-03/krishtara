@@ -38,6 +38,9 @@ CREATE TABLE IF NOT EXISTS followers (
 CREATE TABLE IF NOT EXISTS reports (
   id TEXT PRIMARY KEY, client_id TEXT NOT NULL, project_id TEXT NOT NULL REFERENCES projects(id),
   text TEXT NOT NULL, created_at TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS discarded_weeks (
+  seq INTEGER PRIMARY KEY AUTOINCREMENT, client_id TEXT NOT NULL, start TEXT NOT NULL, reason TEXT NOT NULL,
+  strategy TEXT, items TEXT NOT NULL, at TEXT NOT NULL);
 CREATE TRIGGER IF NOT EXISTS audit_no_update BEFORE UPDATE ON audit BEGIN SELECT RAISE(ABORT, 'audit log is append-only'); END;
 CREATE TRIGGER IF NOT EXISTS audit_no_delete BEFORE DELETE ON audit BEGIN SELECT RAISE(ABORT, 'audit log is append-only'); END;
 `;
@@ -298,6 +301,29 @@ export class ClientStore {
       this.db.exec("ROLLBACK");
       throw error;
     }
+  }
+  /** Takes a week out of the queue so it can be planned again. The old plan and drafts are kept. */
+  discardWeek(start: string, reason: string) {
+    const week = this.week(start);
+    if (!week) throw new NotFound("Week not found");
+    if (this.listProjects().some((p) => p.id === week.project_id && p.status === "RUNNING")) throw new Conflict("The agents are still working on this week");
+    const items = this.listContent(start);
+    if (items.some((i) => i.status === "APPROVED" || i.status === "PUBLISHED")) throw new Conflict("This week has approved or published items, so it cannot be discarded. Reject single items instead.");
+    this.db.exec("BEGIN");
+    try {
+      this.db.prepare("INSERT INTO discarded_weeks (client_id, start, reason, strategy, items, at) VALUES (?,?,?,?,?,?)").run(this.id, start, reason, week.strategy, JSON.stringify(items), now());
+      this.db.prepare("DELETE FROM content WHERE client_id=? AND week=?").run(this.id, start);
+      this.db.prepare("DELETE FROM weeks WHERE client_id=? AND start=?").run(this.id, start);
+      this.audit("user", "instagram.week_discarded", { start, reason, items: items.length });
+      this.db.exec("COMMIT");
+    } catch (error) {
+      this.db.exec("ROLLBACK");
+      throw error;
+    }
+  }
+  discardedWeeks() {
+    const rows = this.db.prepare("SELECT start, reason, items FROM discarded_weeks WHERE client_id=? ORDER BY seq DESC LIMIT 4").all(this.id) as Row[];
+    return rows.map((r) => ({ start: r.start as string, reason: r.reason as string, topics: (JSON.parse(r.items) as ContentItem[]).map((i) => i.plan.topic) }));
   }
   listContent(week?: string): ContentItem[] {
     const rows = this.db.prepare("SELECT * FROM content WHERE client_id=? AND (? IS NULL OR week=?) ORDER BY date, kind").all(this.id, week ?? null, week ?? null) as Row[];

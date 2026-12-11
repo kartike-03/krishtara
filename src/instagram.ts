@@ -13,9 +13,15 @@ export const CHECKLIST = [
   "Caption, hashtags, alt text and cover are in place",
   "Spelling, tags and links are checked in the Instagram preview",
 ];
-const REQUIRED: BrandField[] = ["products_services", "objectives", "target_audience", "brand_voice"];
+const REQUIRED: BrandField[] = ["products_services", "objectives", "target_audience", "positioning", "content_pillars", "brand_voice"];
 
 const RULES = `Instagram rules:
+- Every piece must teach or show something about AI marketing, AI agents, using AI for social media growth, or how KISHTARA is built. Test: if it would still work on a general business page with the AI part removed, it does not belong.
+- Dates are only publishing slots. No holiday, seasonal, year-end or new-year content.
+- Take examples from marketing work: a founder's launch, an agency's client report, a social media manager's calendar, a creator's script. No bakeries, groomers, opening hours or other general small-business templates.
+- Follow the content restrictions in the Brand Brain.
+- Say only what the Brand Brain states about KISHTARA's features. Build-in-public pieces may use only facts from Development progress, and must not add events, numbers or lessons to them.
+- If the Brand Brain has no visual identity, use one plain, consistent layout and say that brand colours and fonts are still to be set.
 - Organic growth only. No bought followers, follow-for-follow, engagement pods or misleading bait.
 - Never invent statistics, customers, testimonials, results or product features.
 - Everything must be producible by one person with a phone and free tools.
@@ -26,21 +32,66 @@ const RULES = `Instagram rules:
 
 export const addDays = (date: string, days: number) => new Date(Date.parse(date) + days * 86_400_000).toISOString().slice(0, 10);
 
+const SEASONAL = /\b(holidays?|christmas|xmas|festive|new year'?s?|year[- ]end|end of (the|this) year|black friday|valentine'?s|easter|halloween|thanksgiving|diwali)\b/i;
+/** Build-in-public may tell the true story of a rejected holiday post, so there only the Brand Guardian judges. */
+const seasonal = (pillar: string, value: unknown) => (/build[- ]in[- ]public/i.test(pillar) ? undefined : JSON.stringify(value).match(SEASONAL)?.[0]);
+
 /** Checks that do not need a model. */
-export function lint(kind: ContentItem["kind"], d: Draft): string[] {
+export function lint(kind: ContentItem["kind"], d: Draft, pillar = ""): string[] {
   const problems: string[] = [];
   const full = `${d.caption}\n\n${d.hashtags.join(" ")}`;
   if (full.length > 2200) problems.push(`Caption and hashtags are ${full.length} characters. The limit is 2,200.`);
   if (d.hashtags.length > 5) problems.push(`There are ${d.hashtags.length} hashtags. The limit is 5.`);
-  if (!d.hook.trim() || !d.caption.trim() || !d.cta.trim() || !d.script.length) problems.push("The hook, caption, call to action or script is missing.");
+  if (![d.hook, d.caption, d.cta, d.takeaway, d.creative_brief].every((t) => t.trim()) || !d.script.length) problems.push("The hook, caption, call to action, takeaway, visual direction or script is missing.");
   if ((kind === "REEL") !== (d.format === "reel")) problems.push(`The format is ${d.format}, but this is a ${kind === "REEL" ? "Reel" : "feed post"}.`);
+  const word = seasonal(pillar, d);
+  if (word) problems.push(`It mentions "${word}". Seasonal content is not allowed.`);
+  if (kind === "REEL" && d.script.length) {
+    const seconds = d.script.reduce((n, s) => n + s.seconds, 0);
+    const words = d.script.flatMap((s) => s.voiceover.split(/\s+/).filter(Boolean)).length;
+    if (seconds < 20 || seconds > 40) problems.push(`The Reel is ${seconds} seconds. It must be 20 to 40.`);
+    if (words > seconds * 3) problems.push(`The voiceover has ${words} words, which is too much for ${seconds} seconds.`);
+    if (!d.script[0]!.on_screen_text.trim() || d.script[0]!.seconds > 3) problems.push("The first scene must show the hook as text and be at most 3 seconds, so that it lands within 2.");
+    if (d.script.some((s) => !s.visual.trim())) problems.push("A scene has no visual direction.");
+  }
   return problems;
+}
+
+/** Reads pillars written as "Name: 30%", one per line. */
+export function parsePillars(text: string) {
+  const pillars = text.split("\n").filter((l) => l.trim()).map((line) => {
+    const m = line.match(/^\s*(?:\d+[.)]\s*)?(.+?)\s*[:–—-]\s*(\d+)\s*%\s*$/);
+    if (!m) throw new Conflict(`Write each content pillar as "Name: 30%". This line does not fit: ${line.trim()}`);
+    return { name: m[1]!, share: Number(m[2]) };
+  });
+  const total = pillars.reduce((n, p) => n + p.share, 0);
+  if (total !== 100) throw new Conflict(`The content pillars add up to ${total}%. They must add up to 100%.`);
+  return pillars;
+}
+
+/** Gives every slot of the week a pillar, so the mix follows the percentages whatever the model prefers. */
+export function pillarSlots(start: string, pillars: { name: string; share: number }[]) {
+  const total = 14;
+  const quota = pillars.map((p) => ({ ...p, left: Math.floor((p.share * total) / 100), rest: (p.share * total) % 100 }));
+  let open = total - quota.reduce((n, p) => n + p.left, 0);
+  for (const p of [...quota].sort((a, b) => b.rest - a.rest)) if (open-- > 0) p.left++;
+  let previous = "";
+  return Array.from({ length: total }, (_, i) => {
+    // The pillar with most still to place goes next, but not twice in a row where that can be avoided.
+    const next = [...quota].filter((p) => p.left).sort((a, b) => Number(a.name === previous) - Number(b.name === previous) || b.left - a.left)[0]!;
+    next.left--;
+    previous = next.name;
+    const date = addDays(start, Math.floor(i / 2));
+    const kind: ContentItem["kind"] = i % 2 ? "REEL" : "POST";
+    return { slot: `${date} ${kind}`, date, kind, pillar: next.name };
+  });
 }
 
 export function startWeek(store: ClientStore, start: string) {
   const { brain } = store.brandBrain();
   const missing = REQUIRED.filter((f) => !brain[f]?.trim()).map((f) => BRAND_BRAIN_FIELDS[f]);
   if (missing.length) throw new Conflict(`Fill in the Brand Brain first: ${missing.join(", ")}.`);
+  parsePillars(brain.content_pillars!);
   if (!store.week(start)) {
     const overlap = store.listWeeks().find((w) => Math.abs(Date.parse(w.start) - Date.parse(start)) < 7 * 86_400_000);
     if (overlap) throw new Conflict(`The week from ${overlap.start} already covers some of these days.`);
@@ -90,26 +141,65 @@ function asker(llm: Llm, store: ClientStore, projectId: string) {
   };
 }
 
+const Idea = PlanItem.omit({ pillar: true }).extend({ slot: z.string().describe("The slot ID, copied exactly.") });
+type Idea = z.infer<typeof Idea>;
+
 async function plan(ask: Ask, store: ClientStore, start: string) {
-  const days = Array.from({ length: 7 }, (_, i) => addDays(start, i));
+  const slots = pillarSlots(start, parsePillars(store.brandBrain().brain.content_pillars!));
   const { data } = await ask(
     "marketing_strategist",
     `Instagram strategy and calendar from ${start}`,
-    `Goal: ${GOAL.min} to ${GOAL.max} relevant followers. Write this week's strategy (3 to 4 content pillars, what to test and why), then plan exactly one feed post and one Reel for each date. Build on what the recorded results show. If there are none, say the plan is a first test. Do not repeat recent topics.`,
+    `Goal: ${GOAL.min} to ${GOAL.max} relevant followers. The positioning and content pillars in the Brand Brain are decided. Do not replace, rename or rebalance them. Write this week's strategy within them (focus, what to test and why, how to judge it), then one idea for every slot, matching the pillar the slot already has. Build on what the recorded results show. If there are none, say the plan is a first test. Do not repeat recent topics. Discarded weeks show what was rejected and why, so avoid the same mistakes.`,
     {
-      dates: days,
+      slots,
       results: performance(store),
       latest_report: store.listReports()[0]?.text ?? null,
       recent_topics: store.listContent().slice(-28).map((i) => i.plan.topic),
+      discarded_weeks: store.discardedWeeks(),
     },
-    z.object({ strategy: z.string().describe("Markdown"), days: z.array(z.object({ date: z.string(), post: PlanItem, reel: PlanItem })) }),
+    z.object({ strategy: z.string().describe("Markdown"), ideas: z.array(Idea) }),
   );
-  const byDate = new Map(data.days.map((d) => [d.date, d]));
-  if (data.days.length !== 7 || !days.every((d) => byDate.has(d))) throw new Error("The calendar did not cover each of the 7 days once. Run it again.");
-  store.planWeek(start, data.strategy, data.days.flatMap((d) => [
-    { date: d.date, kind: "POST" as const, plan: d.post },
-    { date: d.date, kind: "REEL" as const, plan: d.reel },
-  ]));
+  const ideas = new Map(data.ideas.map((i) => [i.slot, i]));
+  const missing = () => slots.filter((s) => !ideas.has(s.slot));
+  if (missing().length) throw new Error(`The calendar left out ${missing().map((s) => s.slot).join(", ")}. Run it again.`);
+
+  // Topics are checked before anything is written, so an off-brand idea never becomes a draft.
+  let rejected = await checkTopics(ask, start, slots, ideas);
+  if (rejected.length) {
+    const { data: fixed } = await ask(
+      "marketing_strategist",
+      `Replace ${rejected.length} off-brand topic(s), week from ${start}`,
+      "These topics were rejected. Give each slot a different idea that fits its pillar and solves the stated problem.",
+      { rejected, keep: [...ideas.values()].filter((i) => !rejected.some((x) => x.slot === i.slot)).map((i) => i.topic) },
+      z.object({ ideas: z.array(Idea) }),
+    );
+    for (const { slot } of rejected) ideas.delete(slot);
+    for (const idea of fixed.ideas) if (!ideas.has(idea.slot)) ideas.set(idea.slot, idea);
+    if (missing().length) throw new Error(`No replacement came back for ${missing().map((s) => s.slot).join(", ")}. Run it again.`);
+    rejected = await checkTopics(ask, start, slots.filter((s) => rejected.some((x) => x.slot === s.slot)), ideas);
+    if (rejected.length) throw new Error(`Stopped before writing, because these topics are still off-brand: ${rejected.map((x) => `${x.topic} (${x.problem})`).join("; ")}`);
+  }
+  store.planWeek(start, data.strategy, slots.map(({ slot, date, kind, pillar }) => {
+    const { slot: _, ...idea } = ideas.get(slot)!;
+    return { date, kind, plan: { ...idea, pillar } };
+  }));
+}
+
+async function checkTopics(ask: Ask, start: string, slots: ReturnType<typeof pillarSlots>, ideas: Map<string, Idea>) {
+  const items = slots.map((s) => ({ ...ideas.get(s.slot)!, pillar: s.pillar }));
+  const { data } = await ask(
+    "brand_guardian",
+    `Relevance check of ${items.length} topic(s), week from ${start}`,
+    "Decide for each topic whether it belongs on this page. It must fit the positioning, its pillar, the audience and every rule. Be strict: reject topics that are generic, seasonal, or only mention AI in passing, and any that need KISHTARA features or progress the Brand Brain does not state. Judge the idea itself, not the claim in its relevance field.",
+    { topics: items },
+    z.object({ checks: z.array(z.object({ slot: z.string(), belongs: z.boolean(), problem: z.string().describe("Empty if it belongs.") })) }),
+  );
+  return items.flatMap((i) => {
+    const check = data.checks.find((c) => c.slot === i.slot);
+    const word = seasonal(i.pillar, { topic: i.topic, angle: i.angle, takeaway: i.takeaway });
+    const problem = word ? `Seasonal content ("${word}").` : !check ? "It was not checked." : check.belongs ? "" : check.problem || "Off-brand.";
+    return problem ? [{ slot: i.slot, pillar: i.pillar, topic: i.topic, problem }] : [];
+  });
 }
 
 async function draft(ask: Ask, store: ClientStore, start: string) {
@@ -133,8 +223,8 @@ async function draft(ask: Ask, store: ClientStore, start: string) {
     if (lost) throw new Error(`${lost} draft(s) were not returned. Run the week again to finish them.`);
   };
   const done = await Promise.allSettled([
-    write("POST", "copywriter", "Write the feed posts. Choose single_image or carousel for each."),
-    write("REEL", "video_producer", "Write the Reel scripts, 15 to 45 seconds each, with caption and creative brief. Set format to reel."),
+    write("POST", "copywriter", "Write the feed posts. Choose single_image or carousel for each. Every post needs a hook that stops the scroll, something useful to learn, a clear visual for each slide and an actionable takeaway."),
+    write("REEL", "video_producer", "Write the Reel scripts, with caption and creative brief. Set format to reel. Each lasts 20 to 40 seconds in total. The first scene is at most 3 seconds and puts the hook on screen and in the voiceover. Give every scene its seconds, visual direction, voiceover and on-screen text. Keep the voiceover under 2.5 words per second."),
   ]);
   for (const d of done) if (d.status === "rejected") throw d.reason;
 }
@@ -145,13 +235,13 @@ async function review(ask: Ask, store: ClientStore, start: string, mayRevise: bo
   const { data } = await ask(
     "brand_guardian",
     `Brand check of ${items.length} item(s), week from ${start}`,
-    "Check every item against the Brand Brain and the rules. Use revise only for a real problem: an unsupported claim, the wrong voice, a broken rule or a weak hook. Say exactly what to change. For a pass, findings can be empty.",
+    "Check every item against the Brand Brain and the rules. Use revise only for a real problem: not clearly about AI marketing or KISHTARA, an unsupported claim or feature, the wrong voice, a broken rule or a weak hook. Say exactly what to change. For a pass, findings can be empty.",
     { items: items.map(({ id, kind, plan, draft, feedback }) => ({ id, kind, plan, draft, person_asked_for: feedback })) },
     z.object({ reviews: z.array(z.object({ id: z.string(), verdict: z.enum(["pass", "revise"]), findings: z.string() })) }),
   );
   for (const item of items) {
     const found = data.reviews.find((r) => r.id === item.id);
-    const problems = lint(item.kind, item.draft!);
+    const problems = lint(item.kind, item.draft!, item.plan.pillar);
     if (!found) problems.push("The Brand Guardian did not check this item.");
     else if (found.verdict === "revise") problems.push(found.findings);
     const findings = problems.join("\n");

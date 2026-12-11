@@ -22,6 +22,7 @@ class BadRequest extends Error {
 const NewClient = z.object({ name: z.string().trim().min(1).max(200) });
 const UserMessage = z.object({ message: z.string().trim().min(1).max(50_000) });
 const WeekStart = z.object({ start: z.iso.date() });
+const DiscardWeek = WeekStart.extend({ reason: z.string().trim().min(1, "Say what was wrong, so the next plan avoids it").max(5_000) });
 const Followers = z.object({ date: z.iso.date(), count: z.number().int().min(0).max(1_000_000_000) });
 const Decision = z.object({ decision: z.enum(["APPROVED", "REJECTED"]), note: z.string().max(5_000).default("") });
 
@@ -108,6 +109,11 @@ export function createApp(store: Store, llm: Llm, engine: EngineStatus = async (
         const { start } = await body(req, WeekStart);
         startWeek(client, start);
         void runWeek(llm, client, start);
+        return { ok: true };
+      }
+      case "POST clients/:id/discarded-weeks": {
+        const { start, reason } = await body(req, DiscardWeek);
+        client.discardWeek(start, reason);
         return { ok: true };
       }
       case "POST clients/:id/reports": {

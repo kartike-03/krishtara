@@ -15,8 +15,8 @@ The sidebar shows which model connection is in use. If it says Claude Code is no
 
 ## The weekly routine
 
-1. **Brand Brain:** fill in at least the target audience and brand voice. Planning will not start without them.
-2. **Instagram:** press *Plan and write the week*. The agents plan 7 posts and 7 Reels, write them, and check them against the brand.
+1. **Brand Brain:** fill in at least the audience, positioning, content pillars and brand voice. Planning will not start without them. Pillars are written one per line as `Name: 30%` and must add up to 100%. Keep *Development progress* true and current, because build-in-public content uses only those facts.
+2. **Instagram:** press *Plan and write the week*. Each slot gets its pillar from your percentages. Topics are checked for relevance before anything is written. Then 7 posts and 7 Reels are written and checked against the brand. If a whole week is off, discard it with a reason, and the next plan takes that into account.
 3. **Approve or reject** each item. Rejected items are rewritten with your note when you press *Continue this week*. Facts only you know appear as `{{like this}}` and must be filled in before you can approve.
 4. **Publish by hand** each day. Make the visual from the creative brief, work through the checklist, copy the caption, then mark it as published.
 5. **Growth:** enter your follower count and the numbers from Instagram Insights, then write the weekly report. Next week's plan uses it.
@@ -26,7 +26,7 @@ The CMO tab is for everything else, such as campaigns, bios and strategy questio
 ## Cost
 
 - The model runs through the Claude Code app on your computer, within your plan's usage limits. No API key is needed, and API keys in your environment are not passed on.
-- A week of content normally takes 4 to 7 model calls. Nothing runs on a schedule or in the background.
+- A week of content normally takes 5 to 9 model calls. Nothing runs on a schedule or in the background.
 - If usage credits are turned on for your Claude account, use beyond your plan's limit can cost money. Check this at https://claude.ai/settings/usage.
 - `KISHTARA_MODEL=sonnet npm start` uses a lighter model, which makes your plan last longer.
 
