@@ -1,54 +1,70 @@
 # KISHTARA Marketing OS
 
-An AI marketing department. You talk to a CMO agent. It plans the work, gives tasks to 17 specialist agents, and brings anything meant for the outside world to you for approval.
+An AI marketing department, currently used for one brand: KISHTARA itself. The first goal is to grow its Instagram page organically to 10,000-15,000 relevant followers.
 
 ## Run it
 
-Needs Node 24 or newer.
+Needs Node 24 or newer, and [Claude Code](https://code.claude.com/docs) signed in with your own Claude subscription.
 
 ```sh
 npm install
-ant auth login   # or put ANTHROPIC_API_KEY=... in a .env file
 npm start        # http://localhost:4200
 ```
 
-Install `ant` on a Mac with `brew install anthropics/tap/ant`. Claude API usage is billed to your Claude Console account.
+The sidebar shows which model connection is in use. If it says Claude Code is not signed in, run `claude`, then `/login`.
 
-Add a client, fill in its Brand Brain, then tell the CMO what marketing should achieve.
+## The weekly routine
 
-## What it does not do yet
+1. **Brand Brain:** fill in at least the target audience and brand voice. Planning will not start without them.
+2. **Instagram:** press *Plan and write the week*. The agents plan 7 posts and 7 Reels, write them, and check them against the brand.
+3. **Approve or reject** each item. Rejected items are rewritten with your note when you press *Continue this week*. Facts only you know appear as `{{like this}}` and must be filled in before you can approve.
+4. **Publish by hand** each day. Make the visual from the creative brief, work through the checklist, copy the caption, then mark it as published.
+5. **Growth:** enter your follower count and the numbers from Instagram Insights, then write the weekly report. Next week's plan uses it.
 
-- Nothing is connected to social media, ad, email, CRM or analytics accounts. Approved work is ready to use, and a person has to publish or send it.
-- The Graphic Designer and Video Producer write briefs and scripts. They do not make images or videos.
-- There is no login. The app only accepts connections from your own computer, so do not host it publicly as it is.
+The CMO tab is for everything else, such as campaigns, bios and strategy questions.
+
+## Cost
+
+- The model runs through the Claude Code app on your computer, within your plan's usage limits. No API key is needed, and API keys in your environment are not passed on.
+- A week of content normally takes 4 to 7 model calls. Nothing runs on a schedule or in the background.
+- If usage credits are turned on for your Claude account, use beyond your plan's limit can cost money. Check this at https://claude.ai/settings/usage.
+- `KISHTARA_MODEL=sonnet npm start` uses a lighter model, which makes your plan last longer.
+
+Using your own subscription this way is for your own use. Before KISHTARA is offered to other people, it must move to the Claude API: set `KISHTARA_ENGINE=api` and provide API credentials. That is billed per use and is never chosen automatically.
+
+## What it does not do
+
+- It does not connect to Instagram. Publishing and entering results are manual.
+- It writes scripts and creative briefs. It does not make images or videos.
+- It does not promise follower growth. Reports use only the numbers you enter.
+- It has no login and only accepts connections from your own computer, so do not host it publicly as it is.
 
 ## How it works
 
 | Path | Purpose |
 |---|---|
-| `prompts/cmo.md` | The CMO's master prompt |
-| `prompts/runtime.md` | Tells the CMO what this version can and cannot do |
-| `src/agents.ts` | The 17 specialists and their rules |
-| `src/cmo.ts` | The CMO loop, its tools and the spending limits |
-| `src/specialist.ts` | Runs one task and checks the deliverable |
-| `src/store.ts` | SQLite storage, limited to one client at a time |
+| `brand/kishtara.json` | Starting facts for the Brand Brain, used once when the database is empty |
+| `prompts/` | The CMO's master prompt, and what this version can do |
+| `src/instagram.ts` | The weekly content workflow, growth numbers and reports |
+| `src/cmo.ts` | The CMO chat, its tools and the limits per message |
+| `src/agents.ts`, `src/specialist.ts` | The 17 specialists, and running one task |
+| `src/claude-code.ts` | Runs the model through Claude Code |
+| `src/llm.ts` | The optional Claude API connection |
+| `src/store.ts` | SQLite storage, separated by client |
 | `src/server.ts`, `public/index.html` | Local web server and dashboard |
 
-These rules are enforced in code, so they do not depend on the model following its prompt:
+Enforced in code, whatever the model says:
 
-- Publishing, ad and email work always goes to the approval queue. No agent has a tool that can approve it.
+- Only a person can approve content or mark it as published. No agent has a tool for either.
 - A task is completed only when a real deliverable has been returned.
-- Each client's data is stored and read separately.
-- The audit log can only be added to.
-- One message can start at most 25 tasks and 40 CMO steps.
+- The model gets no file or shell access, and none of your computer's Claude Code plugins or connectors.
+- The activity log can only be added to.
 
-Client data is stored in `data/`, which git ignores.
+Your data is stored in `data/`, which git ignores. Back up that folder if you want to keep it safe.
 
 ## Develop
 
 ```sh
-npm test
+npm test            # uses a scripted model, so it does not touch your plan
 npm run typecheck
 ```
-
-The tests use a scripted model, so they cost nothing.

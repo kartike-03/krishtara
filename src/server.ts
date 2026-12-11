@@ -5,7 +5,9 @@ import { z } from "zod";
 import { AGENTS } from "./agents.ts";
 import { runCmo } from "./cmo.ts";
 import { BRAND_BRAIN_FIELDS, BrandBrainInput } from "./domain.ts";
-import { createLlm, type Llm } from "./llm.ts";
+import { claudeCodeLlm, claudeCodeStatus } from "./claude-code.ts";
+import { ContentAction, CHECKLIST, actOnContent, instagramState, runReport, runWeek, startReport, startWeek } from "./instagram.ts";
+import { createApiLlm, type Llm } from "./llm.ts";
 import { Conflict, NotFound, Store } from "./store.ts";
 
 const MAX_BODY = 1_000_000;
@@ -19,6 +21,8 @@ class BadRequest extends Error {
 
 const NewClient = z.object({ name: z.string().trim().min(1).max(200) });
 const UserMessage = z.object({ message: z.string().trim().min(1).max(50_000) });
+const WeekStart = z.object({ start: z.iso.date() });
+const Followers = z.object({ date: z.iso.date(), count: z.number().int().min(0).max(1_000_000_000) });
 const Decision = z.object({ decision: z.enum(["APPROVED", "REJECTED"]), note: z.string().max(5_000).default("") });
 
 async function body<T>(req: IncomingMessage, schema: z.ZodType<T>): Promise<T> {
@@ -42,7 +46,9 @@ async function body<T>(req: IncomingMessage, schema: z.ZodType<T>): Promise<T> {
   return parsed.data;
 }
 
-export function createApp(store: Store, llm: Llm) {
+type EngineStatus = () => Promise<{ ready: boolean; label: string }>;
+
+export function createApp(store: Store, llm: Llm, engine: EngineStatus = async () => ({ ready: true, label: "Scripted test model" })) {
   const page = () => readFileSync(new URL("../public/index.html", import.meta.url));
 
   async function route(req: IncomingMessage): Promise<unknown> {
@@ -52,7 +58,7 @@ export function createApp(store: Store, llm: Llm) {
     const at = `${req.method} ${root}${clientId ? "/:id" : ""}${section ? `/${section}` : ""}${itemId ? "/:item" : ""}`;
 
     if (at === "GET meta") {
-      return { fields: BRAND_BRAIN_FIELDS, agents: Object.fromEntries(Object.entries(AGENTS).map(([id, a]) => [id, a.name])) };
+      return { engine: await engine(), checklist: CHECKLIST, fields: BRAND_BRAIN_FIELDS, agents: Object.fromEntries(Object.entries(AGENTS).map(([id, a]) => [id, a.name])) };
     }
     if (at === "GET clients") return store.listClients();
     if (at === "POST clients") return { id: store.createClient((await body(req, NewClient)).name).id };
@@ -74,6 +80,7 @@ export function createApp(store: Store, llm: Llm) {
           tasks: client.listTasks(),
           approvals: client.listApprovals(),
           audit: client.auditLog(),
+          instagram: instagramState(client),
         };
       case "PUT clients/:id/brain":
         client.updateBrain(await body(req, BrandBrainInput), "user");
@@ -87,6 +94,25 @@ export function createApp(store: Store, llm: Llm) {
       case "POST clients/:id/approvals/:item": {
         const { decision, note } = await body(req, Decision);
         client.decideApproval(itemId!, decision, note);
+        return { ok: true };
+      }
+      case "POST clients/:id/content/:item":
+        actOnContent(client, itemId!, await body(req, ContentAction));
+        return { ok: true };
+      case "POST clients/:id/followers": {
+        const { date, count } = await body(req, Followers);
+        client.recordFollowers(date, count);
+        return { ok: true };
+      }
+      case "POST clients/:id/weeks": {
+        const { start } = await body(req, WeekStart);
+        startWeek(client, start);
+        void runWeek(llm, client, start);
+        return { ok: true };
+      }
+      case "POST clients/:id/reports": {
+        await body(req, z.object({}));
+        void runReport(llm, client, startReport(client));
         return { ok: true };
       }
     }
@@ -124,8 +150,16 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
   mkdirSync(dataDir, { recursive: true });
   const store = new Store(`${dataDir}kishtara.db`);
   const port = Number(process.env.PORT ?? 4200);
-  createApp(store, createLlm()).listen(port, "127.0.0.1", () => {
+  if (!store.listClients().length) {
+    const { name, brain } = JSON.parse(readFileSync(new URL("../brand/kishtara.json", import.meta.url), "utf8"));
+    store.createClient(name, BrandBrainInput.parse(brain));
+  }
+  // Claude Code on the owner's subscription, unless the paid API is asked for by name.
+  const api = process.env.KISHTARA_ENGINE === "api";
+  const engine: EngineStatus = api ? async () => ({ ready: true, label: "Claude API (billed per use)" }) : claudeCodeStatus;
+  createApp(store, api ? createApiLlm() : claudeCodeLlm, engine).listen(port, "127.0.0.1", () => {
     store.recoverInterrupted(); // after the port is ours, so a second copy cannot disturb a running one
     console.log(`KISHTARA Marketing OS: http://localhost:${port}`);
+    void engine().then((e) => console.log(`Model: ${e.label}`));
   });
 }

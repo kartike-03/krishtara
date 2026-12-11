@@ -26,15 +26,25 @@ nav button { border: 0; background: none; text-align: left; display: flex; justi
 nav button[aria-current=page] { background: var(--panel); color: var(--accent); font-weight: 600; }
 main { padding: 24px 28px 48px; max-width: 980px; width: 100%; min-width: 0; }
 h1 { font-size: 22px; margin: 0 0 16px; text-wrap: balance; }
-.row { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
+.row { display: flex; gap: 10px; align-items: flex-end; flex-wrap: wrap; }
+.row label { margin: 0; }
 .row > .grow { flex: 1; min-width: 180px; }
 .card { background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 14px 16px; margin-bottom: 10px; }
 .card summary { cursor: pointer; }
 .card p { margin: 6px 0; }
 .msg-user { margin-left: 12%; border-color: var(--accent); }
 .tag { font-size: 12px; font-weight: 600; white-space: nowrap; color: var(--soft); }
-.tag.COMPLETED, .tag.APPROVED { color: var(--accent); }
+.tag.COMPLETED, .tag.APPROVED, .tag.PUBLISHED { color: var(--accent); }
 .tag.AWAITING_APPROVAL, .tag.PENDING, .tag.NEEDS_REVISION { color: var(--warn); }
+.grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 10px; margin-bottom: 10px; }
+.grid .card { margin: 0; }
+.grid b { display: block; font-size: 22px; font-variant-numeric: tabular-nums; }
+td.num { text-align: right; font-variant-numeric: tabular-nums; }
+h2 { font-size: 17px; margin: 24px 0 8px; }
+.card > .row { margin-top: 12px; }
+[hidden] { display: none !important; }
+input[type=checkbox] { width: auto; }
+label.check { font-weight: 400; margin: 4px 0; }
 .tag.FAILED, .tag.BLOCKED, .tag.REJECTED { color: var(--bad); }
 .md { overflow-wrap: anywhere; }
 .md h3 { font-size: 16px; margin: 16px 0 6px; }
@@ -52,8 +62,9 @@ label > * { font-weight: 400; margin-top: 4px; }
 <body>
 <aside>
   <div><strong>KISHTARA</strong><br><small>Marketing OS</small></div>
-  <label>Client<select id="client"></select></label>
+  <label id="client-label" hidden>Client<select id="client"></select></label>
   <nav id="nav"></nav>
+  <small id="engine"></small>
 </aside>
 <main id="main"></main>
 <div id="toast" class="card error" role="alert"></div>
@@ -63,7 +74,7 @@ const $ = (id) => document.getElementById(id);
 function h(tag, props, ...kids) {
   const el = document.createElement(tag);
   for (const [k, v] of Object.entries(props ?? {})) k.startsWith("aria-") ? el.setAttribute(k, v) : (el[k] = v);
-  el.append(...kids.flat().filter((k) => k != null && k !== false));
+  el.append(...kids.flat(Infinity).filter((k) => k != null && k !== false));
   return el;
 }
 async function api(path, method = "GET", body) {
@@ -76,6 +87,7 @@ let toastTimer;
 function toast(message) { $("toast").textContent = message; clearTimeout(toastTimer); toastTimer = setTimeout(() => ($("toast").textContent = ""), 7000); }
 const attempt = (fn) => async (event) => {
   event?.preventDefault?.();
+  $("toast").textContent = "";
   try { await fn(event); } catch (error) { toast(error.message); }
 };
 
@@ -110,8 +122,8 @@ function markdown(text) {
   return out;
 }
 
-const VIEWS = { cmo: "CMO", tasks: "Tasks", approvals: "Approvals", campaigns: "Campaigns", brain: "Brand Brain", activity: "Activity" };
-let meta, state, clientId, view = "cmo", projectId = null, lastDrawn = "";
+const VIEWS = { instagram: "Instagram", growth: "Growth", cmo: "CMO", tasks: "Tasks", approvals: "Approvals", campaigns: "Campaigns", brain: "Brand Brain", activity: "Activity" };
+let meta, state, clientId, view = "instagram", projectId = null, lastDrawn = "";
 const opened = new Set(), notes = {};
 const label = (s) => s.toLowerCase().replaceAll("_", " ").replace(/^./, (c) => c.toUpperCase());
 const tag = (s) => h("span", { className: "tag " + s }, label(s));
@@ -122,7 +134,7 @@ function details(id, summary, ...kids) {
 }
 
 function drawNav() {
-  const waiting = state?.approvals.filter((a) => a.status === "PENDING").length;
+  const waiting = state && state.approvals.filter((a) => a.status === "PENDING").length + state.instagram.items.filter((i) => i.status === "AWAITING_APPROVAL").length;
   $("nav").replaceChildren(...Object.entries(VIEWS).map(([id, name]) =>
     h("button", { onclick: () => { view = id; draw(true); }, "aria-current": view === id ? "page" : "false" }, name, id === "approvals" && waiting ? h("span", { className: "tag PENDING" }, waiting) : null)));
 }
@@ -132,7 +144,102 @@ function taskResult(t) {
   return h("div", null, r.output && markdown(r.output), h("div", { className: "md" }, list("Evidence", r.evidence), list("Issues and assumptions", r.issues), list("Recommendations", r.recommendations), r.next_action && h("p", null, h("strong", null, "Next: "), r.next_action)));
 }
 
+const today = () => new Date().toLocaleDateString("en-CA");
+const plusDays = (d, n) => new Date(Date.parse(d) + n * 864e5).toISOString().slice(0, 10);
+const prettyDay = (d) => new Date(d + "T12:00").toLocaleDateString([], { weekday: "short", day: "numeric", month: "short" });
+const projectOf = (id) => state.projects.find((p) => p.id === id);
+const act = (item, body) => api(`clients/${clientId}/content/${item.id}`, "POST", body).then(() => refresh(true));
+const field = (name, id, props) => h("label", { className: "grow" }, name, h("input", { id, ...props }));
+
+function workStatus(project) {
+  if (project?.status === "RUNNING") {
+    const active = state.tasks.filter((t) => t.project_id === project.id && t.status === "IN_PROGRESS");
+    return h("p", { className: "soft", role: "status" }, active.length ? "Working: " + active.map((t) => `${meta.agents[t.agent]} (${t.brief.objective})`).join(", ") : "Working");
+  }
+  return project?.error && h("p", { className: "error" }, project.error);
+}
+function contentBody(i) {
+  const d = i.draft;
+  if (!d) return [h("p", null, i.plan.angle), h("p", { className: "soft" }, "Not written yet.")];
+  return [
+    h("p", null, h("strong", null, "Hook: "), d.hook),
+    h("div", { className: "scroll" }, h("table", null, h("tr", null, [d.format === "reel" ? "Shot" : "Visual", "Words"].map((t) => h("th", null, t))), d.script.map((s) => h("tr", null, h("td", null, s.visual), h("td", null, s.text))))),
+    h("h3", null, "Caption"), markdown(d.caption), h("p", { className: "soft" }, d.hashtags.map((t) => "#" + t.replace(/^#/, "")).join(" ")),
+    h("p", null, h("strong", null, "Call to action: "), d.cta),
+    h("h3", null, "Creative brief"), markdown(d.creative_brief),
+    h("p", null, h("strong", null, "Alt text: "), d.alt_text),
+    i.review && h("p", { className: i.review.startsWith("Open") ? "error" : "soft" }, "Brand check: " + i.review),
+  ];
+}
+const METRICS = { reach: "Reach", views: "Views", likes: "Likes", comments: "Comments", saves: "Saves", shares: "Shares", follows: "Follows" };
+function contentActions(i) {
+  const val = (name) => $(name + i.id).value;
+  if (i.status === "AWAITING_APPROVAL") return [
+    h("label", null, "Edit caption", h("textarea", { id: "cap" + i.id, rows: 5, value: i.draft.caption, defaultValue: i.draft.caption })),
+    h("div", { className: "row" }, h("button", { onclick: attempt(() => act(i, { action: "edit_caption", caption: val("cap") })) }, "Save caption")),
+    h("div", { className: "row" }, field("What should change, if you reject it", "rej" + i.id, {}),
+      h("button", { className: "primary", onclick: attempt(async () => {
+        if (val("cap").trim() !== i.draft.caption.trim()) throw new Error("You changed the caption. Save it first, then approve.");
+        await act(i, { action: "approve" });
+      }) }, "Approve"), h("button", { onclick: attempt(() => act(i, { action: "reject", note: val("rej") })) }, "Reject")),
+  ];
+  if (i.status === "APPROVED") {
+    const boxes = meta.checklist.map((text, n) => h("label", { className: "check" }, h("input", { type: "checkbox", id: `chk${n}${i.id}` }), " ", text));
+    return [h("h3", null, "Publish by hand"), boxes,
+      h("div", { className: "row" }, h("button", { onclick: attempt(async () => { await navigator.clipboard.writeText(i.draft.caption + "\n\n" + i.draft.hashtags.map((t) => "#" + t.replace(/^#/, "")).join(" ")); toast("Caption copied."); }) }, "Copy caption and hashtags")),
+      h("div", { className: "row" }, field("Published on", "pub" + i.id, { type: "date", value: today(), defaultValue: today(), max: today() }), field("Instagram link (optional)", "url" + i.id, { type: "url", placeholder: "https://www.instagram.com/p/" }),
+        h("button", { className: "primary", onclick: attempt(async () => {
+          if (meta.checklist.some((_, n) => !$(`chk${n}${i.id}`).checked)) throw new Error("Tick every checklist point first.");
+          await act(i, { action: "published", published_on: val("pub"), permalink: val("url").trim() });
+        }) }, "Mark as published"))];
+  }
+  if (i.status === "REJECTED") return [h("p", null, h("strong", null, "To change: "), i.feedback), h("p", { className: "soft" }, "Use Continue this week to have it rewritten.")];
+  return i.permalink ? [h("p", null, h("a", { href: i.permalink, target: "_blank", rel: "noreferrer" }, "Open on Instagram"))] : [];
+}
+const contentCard = (i) => details(i.id, h("span", null, h("strong", null, `${prettyDay(i.date)}, ${i.kind === "REEL" ? "Reel" : "Post"}`), " ", tag(i.status), h("br"), i.plan.topic, h("span", { className: "soft" }, ` · ${i.plan.pillar} · for ${i.plan.goal}`)), contentBody(i), contentActions(i));
+function table(heads, rows) {
+  return h("div", { className: "scroll" }, h("table", null, h("tr", null, heads.map((t) => h("th", null, t))), rows.map((r) => h("tr", null, r.map((c) => h("td", { className: typeof c === "number" ? "num" : "" }, c == null ? "n/a" : typeof c === "number" ? c.toLocaleString() : c))))));
+}
+
 const DRAW = {
+  instagram() {
+    const { weeks, items } = state.instagram;
+    const busy = weeks.some((w) => projectOf(w.project_id).status === "RUNNING");
+    const next = weeks[0] ? [plusDays(weeks[0].start, 7), today()].sort().at(-1) : plusDays(today(), 1);
+    const run = (start) => attempt(async () => { await api(`clients/${clientId}/weeks`, "POST", { start }); await refresh(true); });
+    return [h("h1", null, "Instagram: one post and one Reel a day"),
+      h("form", { className: "card", onsubmit: attempt((e) => run($("week").value)(e)) }, h("div", { className: "row" },
+        field("New week starts", "week", { type: "date", value: next, defaultValue: next, required: true }), h("button", { className: "primary", disabled: busy }, "Plan and write the week")),
+        h("p", { className: "soft" }, "Takes several minutes and uses your Claude plan, usually 4 to 7 calls.")),
+      weeks.map((w) => {
+        const mine = items.filter((i) => i.week === w.start), project = projectOf(w.project_id);
+        const unfinished = !mine.length || mine.some((i) => ["PLANNED", "DRAFTED", "NEEDS_REVISION", "REJECTED"].includes(i.status));
+        return [h("h2", null, `Week from ${prettyDay(w.start)}`), workStatus(project),
+          project.status !== "RUNNING" && unfinished && h("p", null, h("button", { className: "primary", disabled: busy, onclick: run(w.start) }, "Continue this week")),
+          w.strategy && details("strategy" + w.start, h("strong", null, "Strategy"), markdown(w.strategy)), mine.map(contentCard)];
+      }).flat()];
+  },
+  growth() {
+    const { performance: p, items, reports, followers } = state.instagram;
+    const stat = (name, value) => h("div", { className: "card" }, h("span", { className: "soft" }, name), h("b", null, value ?? "Not recorded"));
+    const signed = (n) => (n > 0 ? "+" : "") + n.toLocaleString();
+    const lastReport = state.projects.find((x) => x.title.startsWith("Instagram report "));
+    return [h("h1", null, "Growth"),
+      h("div", { className: "grid" }, stat("Followers", p.followers?.count.toLocaleString()), stat("Left to 10,000", p.followers && Math.max(0, p.goal.min - p.followers.count).toLocaleString()),
+        stat(p.followers_change_over_last_week_or_more ? "Change since " + prettyDay(p.followers_change_over_last_week_or_more.since) : "Change in a week", p.followers_change_over_last_week_or_more && signed(p.followers_change_over_last_week_or_more.change)), stat("Published, with results", `${p.published}, ${p.measured}`)),
+      h("form", { className: "card", onsubmit: attempt(async () => { await api(`clients/${clientId}/followers`, "POST", { date: $("fdate").value, count: Number($("fcount").value) }); $("fcount").value = ""; await refresh(true); }) },
+        h("div", { className: "row" }, field("Date", "fdate", { type: "date", value: today(), defaultValue: today(), max: today(), required: true }), field("Follower count", "fcount", { type: "number", min: 0, required: true }), h("button", { className: "primary" }, "Save"))),
+      followers.length > 1 && details("followers", h("strong", null, "Follower history"), table(["Date", "Followers"], [...followers].reverse().map((f) => [prettyDay(f.date), f.count]))),
+      h("h2", null, "Results of published content"),
+      items.filter((i) => i.status === "PUBLISHED").reverse().map((i) => details("m" + i.id, h("span", null, h("strong", null, `${prettyDay(i.published_on)}, ${i.kind === "REEL" ? "Reel" : "Post"}`), " ", i.plan.topic, " ", h("span", { className: "soft" }, i.metrics ? `${i.metrics.reach.toLocaleString()} reached` : "no results yet")),
+        h("form", { onsubmit: attempt(() => act(i, { action: "metrics", metrics: Object.fromEntries(Object.keys(METRICS).map((k) => [k, Number($(k + i.id).value)])) })) }, h("div", { className: "row" }, Object.entries(METRICS).map(([k, name]) => field(name, k + i.id, { type: "number", min: 0, required: true, value: i.metrics?.[k] ?? "", defaultValue: i.metrics?.[k] ?? "" })), h("button", { className: "primary" }, "Save results"))))),
+      !p.published && h("p", { className: "soft" }, "Published posts and Reels appear here. Copy their numbers from Instagram Insights."),
+      [["By format", p.by_format], ["By pillar", p.by_pillar]].flatMap(([name, rows]) => rows.length ? [h("h2", null, name), table(["", "Items", "Average reach", "Engagement %", "Saves and shares", "Follows"], rows.map((r) => [r.name, r.items, r.average_reach, r.engagement_rate_percent, r.saves_and_shares, r.follows]))] : []),
+      h("h2", null, "Weekly report"), workStatus(lastReport),
+      h("p", null, h("button", { className: "primary", disabled: !p.measured || lastReport?.status === "RUNNING", onclick: attempt(async () => { await api(`clients/${clientId}/reports`, "POST", {}); await refresh(true); }) }, "Write this week's report")),
+      !p.measured && h("p", { className: "soft" }, "Needs results for at least one published item."),
+      reports.map((r) => details(r.id, h("strong", null, when(r.created_at)), markdown(r.text)))];
+  },
   cmo() {
     const project = state.projects.find((p) => p.id === projectId);
     const running = project?.status === "RUNNING";
@@ -140,11 +247,13 @@ const DRAW = {
     const box = h("textarea", { id: "draft", rows: 4, placeholder: project ? "Reply to the CMO" : "For example: plan a four-week launch campaign for our new product" });
     box.setAttribute("aria-label", "Message to the CMO");
     const send = h("button", { className: "primary", disabled: running }, project ? "Send" : "Start project");
+    const { weeks } = state.instagram;
+    const chats = state.projects.filter((p) => !p.title.startsWith("Instagram report ") && !weeks.some((w) => w.project_id === p.id));
     const picker = h("select", { onchange: (e) => { projectId = e.target.value || null; draw(true); }, "aria-label": "Project" },
-      h("option", { value: "" }, "New project"), state.projects.map((p) => h("option", { value: p.id, selected: p.id === projectId }, p.title)));
+      h("option", { value: "" }, "New project"), chats.map((p) => h("option", { value: p.id, selected: p.id === projectId }, p.title)));
     return [
       h("h1", null, project ? project.title : "What should marketing achieve?"),
-      state.projects.length > 0 && h("div", { className: "card" }, picker),
+      chats.length > 0 && h("div", { className: "card" }, picker),
       state.chat.filter((c) => c.project_id === projectId).map((c) =>
         h("div", { className: "card" + (c.role === "user" ? " msg-user" : "") }, h("span", { className: "tag" }, c.role === "user" ? "You" : "CMO"), markdown(c.text))),
       running && h("p", { className: "soft", role: "status" }, active.length ? "Working: " + active.map((t) => meta.agents[t.agent]).join(", ") : "The CMO is thinking"),
@@ -163,6 +272,7 @@ const DRAW = {
     : h("p", { className: "soft" }, "Tasks appear here when the CMO assigns work.")],
   approvals: () => [h("h1", null, "Approvals"),
     h("p", { className: "soft" }, "No publishing, ad or email accounts are connected. Approving marks the work as ready to use, and nothing is sent or published."),
+    state.instagram.items.filter((i) => i.status === "AWAITING_APPROVAL").map(contentCard),
     state.approvals.length ? state.approvals.map((a) => {
       const t = state.tasks.find((t) => t.id === a.task_id);
       const head = h("span", null, h("strong", null, label(a.action)), " ", tag(a.status), h("br"), t.brief.objective);
@@ -172,7 +282,7 @@ const DRAW = {
       const decide = (decision) => attempt(async () => { await api(`clients/${clientId}/approvals/${a.id}`, "POST", { decision, note: notes[a.id] ?? "" }); await refresh(true); });
       return h("div", { className: "card" }, head, h("p", { className: "soft" }, `Prepared by ${meta.agents[t.agent]}`), taskResult(t),
         h("div", { className: "row" }, h("div", { className: "grow" }, note), h("button", { className: "primary", onclick: decide("APPROVED") }, "Approve"), h("button", { onclick: decide("REJECTED") }, "Reject")));
-    }) : h("p", { className: "soft" }, "Nothing is waiting for you.")],
+    }) : !state.instagram.items.some((i) => i.status === "AWAITING_APPROVAL") && h("p", { className: "soft" }, "Nothing is waiting for you.")],
   campaigns: () => [h("h1", null, "Campaigns"), state.campaigns.length ? [...state.campaigns].reverse().map((c) =>
     details(c.id, h("strong", null, c.brief.name), h("div", { className: "scroll" }, h("table", null, Object.entries(c.brief).map(([k, v]) => h("tr", null, h("th", null, label(k)), h("td", null, Array.isArray(v) ? v.join("; ") : v)))))))
     : h("p", { className: "soft" }, "Campaign briefs appear here once the CMO plans one.")],
@@ -197,10 +307,12 @@ function draw(force) {
   // Redraw only when something changed, and never while the Brand Brain form is being edited.
   if (!force && (snapshot === lastDrawn || view === "brain")) return;
   lastDrawn = snapshot;
-  const draft = $("draft")?.value, focused = document.activeElement?.id, caret = document.activeElement?.selectionStart;
-  $("main").replaceChildren(...DRAW[view]().flat(2).filter(Boolean));
-  if ($("draft") && draft) $("draft").value = draft;
-  if (focused && $(focused) && $("main").contains($(focused))) { $(focused).focus(); if (caret != null) $(focused).setSelectionRange?.(caret, caret); }
+  // Anything typed but not sent survives the redraw.
+  const typed = [...$("main").querySelectorAll("[id]")].filter((e) => (e.type === "checkbox" ? e.checked : "defaultValue" in e && e.value !== e.defaultValue)).map((e) => [e.id, e.value, e.checked]);
+  const focused = document.activeElement?.id, caret = document.activeElement?.selectionStart;
+  $("main").replaceChildren(...DRAW[view]().flat(Infinity).filter(Boolean));
+  for (const [id, value, checked] of typed) if ($(id)) { $(id).value = value; if (checked) $(id).checked = true; }
+  if (focused && $(focused) && $("main").contains($(focused))) { $(focused).focus(); if (caret != null) $(focused).setSelectionRange(caret, caret); }
 }
 function drawWelcome() {
   const name = h("input", { required: true, maxLength: 200 });
@@ -220,7 +332,8 @@ async function refresh(force) {
 async function loadClients(select) {
   const clients = await api("clients");
   clientId = select ?? clients[0]?.id ?? null;
-  $("client").replaceChildren(...clients.map((c) => h("option", { value: c.id, selected: c.id === clientId }, c.name)), h("option", { value: "", selected: !clientId }, "Add a client"));
+  $("client-label").hidden = clients.length < 2;
+  $("client").replaceChildren(...clients.map((c) => h("option", { value: c.id, selected: c.id === clientId }, c.name)));
   await switchClient();
 }
 async function switchClient() {
@@ -229,12 +342,12 @@ async function switchClient() {
   const asked = clientId, next = await api(`clients/${asked}`);
   if (asked !== clientId) return;
   state = next;
-  projectId = state.projects[0]?.id ?? null;
+  projectId = state.chat.at(-1)?.project_id ?? null;
   $("main").replaceChildren(); // an unsent message must not carry over to another client
   draw(true);
 }
 $("client").onchange = attempt(async (e) => { clientId = e.target.value || null; await switchClient(); });
-attempt(async () => { meta = await api("meta"); await loadClients(); })();
+attempt(async () => { meta = await api("meta"); $("engine").textContent = "Model: " + meta.engine.label; $("engine").className = meta.engine.ready ? "" : "error"; await loadClients(); })();
 setInterval(() => { if (!document.hidden) refresh().catch((e) => toast("Lost contact with KISHTARA: " + e.message)); }, 2000);
 </script>
 </body>

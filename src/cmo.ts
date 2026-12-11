@@ -3,11 +3,12 @@ import { z } from "zod";
 import { AGENTS, AgentIdSchema, getAgent } from "./agents.ts";
 import { BRAND_BRAIN_FIELDS, BRAND_FIELD_KEYS, CampaignBrief, EXTERNAL_ACTIONS } from "./domain.ts";
 import { explainError, inputTokens, replayable, strictTool, textOf, toolUses, type Llm, type MessageParam, type ToolUse } from "./llm.ts";
+import { instagramState } from "./instagram.ts";
 import { runSpecialist } from "./specialist.ts";
 import type { ClientStore, Task } from "./store.ts";
 
 /** Limits for one user message, so a confused run cannot keep spending. */
-export const LIMITS = { turns: 40, tasks: 25 };
+export const LIMITS = { turns: 20, tasks: 10 };
 
 const prompt = (file: string) => readFileSync(new URL(`../prompts/${file}`, import.meta.url), "utf8");
 const SYSTEM = `${prompt("cmo.md")}\n${prompt("runtime.md")}`;
@@ -98,6 +99,12 @@ const TOOLS = {
       const approval = approvals.find((a) => a.task_id === t.id);
       return { ...summary(t), approval: approval ? { status: approval.status, note: approval.note } : null };
     });
+  }),
+
+  get_instagram_status: tool("Read the Instagram page's recorded results, the content pipeline and the latest weekly report.", z.object({}), (_, { store }) => {
+    const { performance, items, reports } = instagramState(store);
+    const pipeline = items.map(({ date, kind, status, plan }) => ({ date, kind, status, topic: plan.topic }));
+    return { performance, pipeline, latest_report: reports[0]?.text ?? null };
   }),
 
   get_task: tool("Read one task's full brief and result.", z.object({ task_id: z.string() }), ({ task_id }, { store }) => {

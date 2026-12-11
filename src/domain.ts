@@ -78,4 +78,31 @@ export const SpecialistResult = z.object({
   recommendations: z.array(z.string()),
   next_action: z.string(),
 });
-export type SpecialistResult = z.infer<typeof SpecialistResult>;
+/** `data` holds the structured part of a deliverable, for tasks that ask for one. */
+export type SpecialistResult = z.infer<typeof SpecialistResult> & { data?: unknown };
+
+// Instagram content. These are also sent to the model as schemas.
+export const PlanItem = z.object({
+  topic: z.string(),
+  pillar: z.string().describe("The content pillar from the weekly strategy."),
+  goal: z.enum(["reach", "saves", "shares", "follows", "comments"]),
+  angle: z.string().describe("What makes this worth watching or saving for the target audience."),
+});
+export type PlanItem = z.infer<typeof PlanItem>;
+
+export const Draft = z.object({
+  format: z.enum(["single_image", "carousel", "reel"]),
+  hook: z.string().describe("The first line or the first two seconds."),
+  script: z.array(z.object({ visual: z.string(), text: z.string() }))
+    .describe("Reel: one entry per scene, with the timing in visual and the spoken words and on-screen text in text. Carousel: one entry per slide. Single image: one entry."),
+  caption: z.string().describe("The complete caption, without the hashtags."),
+  cta: z.string().describe("The call to action, which must also appear in the caption or the script."),
+  hashtags: z.array(z.string()),
+  creative_brief: z.string().describe("How to make it with a phone and free tools: layout, colours, type, shots, cover."),
+  alt_text: z.string(),
+});
+export type Draft = z.infer<typeof Draft>;
+
+const count = z.number().int().min(0).max(1_000_000_000);
+export const Metrics = z.object({ reach: count, views: count, likes: count, comments: count, saves: count, shares: count, follows: count });
+export type Metrics = z.infer<typeof Metrics>;

@@ -1,3 +1,4 @@
+import type { z } from "zod";
 import { AGENTS, getAgent, specialistSystem } from "./agents.ts";
 import { SpecialistResult } from "./domain.ts";
 import { explainError, inputTokens, replayable, strictTool, toolUses, type Llm, type MessageParam, type ToolUnion } from "./llm.ts";
@@ -6,7 +7,6 @@ import type { ClientStore, Task } from "./store.ts";
 const MAX_ATTEMPTS = 2;
 const MAX_CALLS = 8; // includes resuming long web searches
 
-const submitTool = strictTool("submit_result", "Return your finished work to the CMO. Call this exactly once.", SpecialistResult);
 const webSearch: ToolUnion = { type: "web_search_20260318", name: "web_search", max_uses: 6 };
 
 const failed = (issue: string): SpecialistResult => ({
@@ -18,13 +18,16 @@ const failed = (issue: string): SpecialistResult => ({
   next_action: "Decide whether to retry, reassign or report this to the user.",
 });
 
-/** Runs one task to a final status. Problems become a FAILED task and are never thrown away. */
-export async function runSpecialist(llm: Llm, store: ClientStore, task: Task): Promise<Task> {
+/**
+ * Runs one task to a final status. Problems become a FAILED task and are never thrown away.
+ * With `dataSchema`, the result must also carry structured data of that shape.
+ */
+export async function runSpecialist(llm: Llm, store: ClientStore, task: Task, dataSchema?: z.ZodType): Promise<Task> {
   const { name } = AGENTS[task.agent];
   store.setTask(task.id, "IN_PROGRESS", name);
   let result: SpecialistResult;
   try {
-    result = await produce(llm, store, task);
+    result = await produce(llm, store, task, dataSchema);
   } catch (error) {
     result = failed(explainError(error));
   }
@@ -34,8 +37,10 @@ export async function runSpecialist(llm: Llm, store: ClientStore, task: Task): P
   return store.task(task.id)!;
 }
 
-async function produce(llm: Llm, store: ClientStore, task: Task): Promise<SpecialistResult> {
+async function produce(llm: Llm, store: ClientStore, task: Task, dataSchema?: z.ZodType): Promise<SpecialistResult> {
   const messages: MessageParam[] = [{ role: "user", content: briefMessage(store, task) }];
+  const schema = dataSchema ? SpecialistResult.extend({ data: dataSchema }) : SpecialistResult;
+  const submitTool = strictTool("submit_result", "Return your finished work to the CMO. Call this exactly once.", schema);
   const tools = getAgent(task.agent).web ? [webSearch, submitTool] : [submitTool];
   let container: string | null = null;
   let attempts = 0;
@@ -52,7 +57,7 @@ async function produce(llm: Llm, store: ClientStore, task: Task): Promise<Specia
     if (response.stop_reason === "pause_turn") continue;
 
     const submissions = toolUses(response);
-    const parsed = SpecialistResult.safeParse(submissions[0]?.input);
+    const parsed = schema.safeParse(submissions[0]?.input);
     if (submissions.length === 1 && parsed.success && (parsed.data.status !== "COMPLETED" || parsed.data.output.trim())) return parsed.data;
 
     problem =

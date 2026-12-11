@@ -15,7 +15,8 @@ export interface LlmRequest {
 /** One model call. Tests replace this with a scripted fake. */
 export type Llm = (request: LlmRequest) => Promise<Message>;
 
-export function createLlm(): Llm {
+/** Uses the paid Claude API. Only chosen with KISHTARA_ENGINE=api. */
+export function createApiLlm(): Llm {
   let client: Anthropic | undefined;
   return ({ system, messages, tools, container }) => {
     // Created on first use, so the dashboard still opens before credentials are set up.

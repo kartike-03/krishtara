@@ -1,7 +1,7 @@
 import { DatabaseSync } from "node:sqlite";
 import { randomUUID } from "node:crypto";
 import type { AgentId } from "./agents.ts";
-import type { BrandBrain, CampaignBrief, ExternalAction, SpecialistResult, TaskStatus } from "./domain.ts";
+import type { BrandBrain, CampaignBrief, Draft, ExternalAction, Metrics, PlanItem, SpecialistResult, TaskStatus } from "./domain.ts";
 
 const SCHEMA = `
 CREATE TABLE IF NOT EXISTS clients (
@@ -26,6 +26,18 @@ CREATE TABLE IF NOT EXISTS approvals (
 CREATE TABLE IF NOT EXISTS audit (
   seq INTEGER PRIMARY KEY AUTOINCREMENT, client_id TEXT NOT NULL, at TEXT NOT NULL,
   actor TEXT NOT NULL, event TEXT NOT NULL, detail TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS weeks (
+  client_id TEXT NOT NULL, start TEXT NOT NULL, project_id TEXT NOT NULL REFERENCES projects(id),
+  strategy TEXT, PRIMARY KEY (client_id, start));
+CREATE TABLE IF NOT EXISTS content (
+  id TEXT PRIMARY KEY, client_id TEXT NOT NULL, week TEXT NOT NULL, date TEXT NOT NULL, kind TEXT NOT NULL,
+  status TEXT NOT NULL, plan TEXT NOT NULL, draft TEXT, feedback TEXT, review TEXT,
+  permalink TEXT, published_on TEXT, metrics TEXT, UNIQUE (client_id, date, kind));
+CREATE TABLE IF NOT EXISTS followers (
+  client_id TEXT NOT NULL, date TEXT NOT NULL, count INTEGER NOT NULL, PRIMARY KEY (client_id, date));
+CREATE TABLE IF NOT EXISTS reports (
+  id TEXT PRIMARY KEY, client_id TEXT NOT NULL, project_id TEXT NOT NULL REFERENCES projects(id),
+  text TEXT NOT NULL, created_at TEXT NOT NULL);
 CREATE TRIGGER IF NOT EXISTS audit_no_update BEFORE UPDATE ON audit BEGIN SELECT RAISE(ABORT, 'audit log is append-only'); END;
 CREATE TRIGGER IF NOT EXISTS audit_no_delete BEFORE DELETE ON audit BEGIN SELECT RAISE(ABORT, 'audit log is append-only'); END;
 `;
@@ -69,6 +81,24 @@ export interface Approval {
   note: string | null;
   created_at: string;
   decided_at: string | null;
+}
+
+export type ContentStatus = "PLANNED" | "DRAFTED" | "NEEDS_REVISION" | "AWAITING_APPROVAL" | "REJECTED" | "APPROVED" | "PUBLISHED";
+export interface ContentItem {
+  id: string;
+  week: string;
+  date: string;
+  kind: "POST" | "REEL";
+  status: ContentStatus;
+  plan: PlanItem;
+  draft: Draft | null;
+  /** Why the next draft is needed: a brand check finding or your rejection note. */
+  feedback: string | null;
+  /** What the last brand check said. */
+  review: string | null;
+  permalink: string | null;
+  published_on: string | null;
+  metrics: Metrics | null;
 }
 
 const now = () => new Date().toISOString();
@@ -242,5 +272,62 @@ export class ClientStore {
     this.db.prepare("UPDATE approvals SET status=?, note=?, decided_at=? WHERE id=? AND client_id=?").run(decision, note || null, now(), id, this.id);
     this.audit("user", "approval.decided", { approval_id: id, task_id: approval.task_id, action: approval.action, decision, note, executed: false });
     this.setTask(approval.task_id, decision === "APPROVED" ? "COMPLETED" : "NEEDS_REVISION", "user");
+  }
+
+  week(start: string) {
+    const row = this.db.prepare("SELECT start, project_id, strategy FROM weeks WHERE client_id=? AND start=?").get(this.id, start) as Row | undefined;
+    return (row ?? null) as { start: string; project_id: string; strategy: string | null } | null;
+  }
+  listWeeks() {
+    return this.db.prepare("SELECT start, project_id, strategy FROM weeks WHERE client_id=? ORDER BY start DESC").all(this.id) as unknown as { start: string; project_id: string; strategy: string | null }[];
+  }
+  createWeek(start: string) {
+    const projectId = this.createProject(`Instagram week from ${start}`);
+    this.db.prepare("INSERT INTO weeks (client_id, start, project_id) VALUES (?,?,?)").run(this.id, start, projectId);
+  }
+  /** Saves the strategy and all its items together, so a week is either planned or not. */
+  planWeek(start: string, strategy: string, items: { date: string; kind: ContentItem["kind"]; plan: PlanItem }[]) {
+    this.db.exec("BEGIN");
+    try {
+      this.db.prepare("UPDATE weeks SET strategy=? WHERE client_id=? AND start=?").run(strategy, this.id, start);
+      const insert = this.db.prepare("INSERT INTO content (id, client_id, week, date, kind, status, plan) VALUES (?,?,?,?,?,'PLANNED',?)");
+      for (const i of items) insert.run(newId("item"), this.id, start, i.date, i.kind, JSON.stringify(i.plan));
+      this.audit("system", "instagram.week_planned", { start, items: items.length });
+      this.db.exec("COMMIT");
+    } catch (error) {
+      this.db.exec("ROLLBACK");
+      throw error;
+    }
+  }
+  listContent(week?: string): ContentItem[] {
+    const rows = this.db.prepare("SELECT * FROM content WHERE client_id=? AND (? IS NULL OR week=?) ORDER BY date, kind").all(this.id, week ?? null, week ?? null) as Row[];
+    const json = (v: string | null) => (v ? JSON.parse(v) : null);
+    return rows.map(({ client_id: _, ...r }) => ({ ...r, plan: json(r.plan), draft: json(r.draft), metrics: json(r.metrics) }) as ContentItem);
+  }
+  contentItem(id: string) {
+    const item = this.listContent().find((i) => i.id === id);
+    if (!item) throw new NotFound("Content not found");
+    return item;
+  }
+  updateContent(id: string, actor: string, event: string, changes: Partial<Omit<ContentItem, "id" | "week" | "date" | "kind" | "plan">>) {
+    const next = { ...this.contentItem(id), ...changes };
+    const json = (v: unknown) => (v ? JSON.stringify(v) : null);
+    this.db.prepare("UPDATE content SET status=?, draft=?, feedback=?, review=?, permalink=?, published_on=?, metrics=? WHERE id=? AND client_id=?")
+      .run(next.status, json(next.draft), next.feedback, next.review, next.permalink, next.published_on, json(next.metrics), id, this.id);
+    this.audit(actor, event, { item_id: id, ...changes });
+  }
+
+  recordFollowers(date: string, count: number) {
+    this.db.prepare("INSERT INTO followers (client_id, date, count) VALUES (?,?,?) ON CONFLICT DO UPDATE SET count=excluded.count").run(this.id, date, count);
+    this.audit("user", "instagram.followers_recorded", { date, count });
+  }
+  followers() {
+    return this.db.prepare("SELECT date, count FROM followers WHERE client_id=? ORDER BY date").all(this.id) as unknown as { date: string; count: number }[];
+  }
+  addReport(projectId: string, text: string) {
+    this.db.prepare("INSERT INTO reports (id, client_id, project_id, text, created_at) VALUES (?,?,?,?,?)").run(newId("rep"), this.id, projectId, text, now());
+  }
+  listReports() {
+    return this.db.prepare("SELECT id, project_id, text, created_at FROM reports WHERE client_id=? ORDER BY created_at DESC, rowid DESC").all(this.id) as unknown as { id: string; project_id: string; text: string; created_at: string }[];
   }
 }
