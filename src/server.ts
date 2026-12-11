@@ -1,0 +1,131 @@
+import { mkdirSync, readFileSync } from "node:fs";
+import { createServer, type IncomingMessage } from "node:http";
+import { fileURLToPath } from "node:url";
+import { z } from "zod";
+import { AGENTS } from "./agents.ts";
+import { runCmo } from "./cmo.ts";
+import { BRAND_BRAIN_FIELDS, BrandBrainInput } from "./domain.ts";
+import { createLlm, type Llm } from "./llm.ts";
+import { Conflict, NotFound, Store } from "./store.ts";
+
+const MAX_BODY = 1_000_000;
+class BadRequest extends Error {
+  readonly status: number;
+  constructor(status: number, message: string) {
+    super(message);
+    this.status = status;
+  }
+}
+
+const NewClient = z.object({ name: z.string().trim().min(1).max(200) });
+const UserMessage = z.object({ message: z.string().trim().min(1).max(50_000) });
+const Decision = z.object({ decision: z.enum(["APPROVED", "REJECTED"]), note: z.string().max(5_000).default("") });
+
+async function body<T>(req: IncomingMessage, schema: z.ZodType<T>): Promise<T> {
+  // Browsers cannot send JSON across sites without asking first, so this also blocks forged requests.
+  if (!req.headers["content-type"]?.startsWith("application/json")) throw new BadRequest(415, "Send JSON");
+  const chunks: Buffer[] = [];
+  let size = 0;
+  for await (const chunk of req) {
+    size += chunk.length;
+    if (size > MAX_BODY) throw new BadRequest(413, "Request too large");
+    chunks.push(chunk);
+  }
+  let json: unknown;
+  try {
+    json = JSON.parse(Buffer.concat(chunks).toString("utf8"));
+  } catch {
+    throw new BadRequest(400, "Invalid JSON");
+  }
+  const parsed = schema.safeParse(json);
+  if (!parsed.success) throw new BadRequest(400, z.prettifyError(parsed.error));
+  return parsed.data;
+}
+
+export function createApp(store: Store, llm: Llm) {
+  const page = () => readFileSync(new URL("../public/index.html", import.meta.url));
+
+  async function route(req: IncomingMessage): Promise<unknown> {
+    const path = new URL(req.url ?? "/", "http://localhost").pathname;
+    const [, api, root, clientId, section, itemId, ...rest] = path.split("/");
+    if (api !== "api" || rest.length) throw new NotFound("Not found");
+    const at = `${req.method} ${root}${clientId ? "/:id" : ""}${section ? `/${section}` : ""}${itemId ? "/:item" : ""}`;
+
+    if (at === "GET meta") {
+      return { fields: BRAND_BRAIN_FIELDS, agents: Object.fromEntries(Object.entries(AGENTS).map(([id, a]) => [id, a.name])) };
+    }
+    if (at === "GET clients") return store.listClients();
+    if (at === "POST clients") return { id: store.createClient((await body(req, NewClient)).name).id };
+    if (root !== "clients" || !clientId) throw new NotFound("Not found");
+
+    const client = store.client(clientId);
+    const start = (projectId: string, message: string) => {
+      client.startProject(projectId);
+      void runCmo(llm, client, projectId, message); // records its own failures; the dashboard polls for progress
+      return { id: projectId };
+    };
+    switch (at) {
+      case "GET clients/:id":
+        return {
+          ...client.brandBrain(),
+          projects: client.listProjects(),
+          chat: client.chat(),
+          campaigns: client.listCampaigns(),
+          tasks: client.listTasks(),
+          approvals: client.listApprovals(),
+          audit: client.auditLog(),
+        };
+      case "PUT clients/:id/brain":
+        client.updateBrain(await body(req, BrandBrainInput), "user");
+        return { ok: true };
+      case "POST clients/:id/projects": {
+        const { message } = await body(req, UserMessage);
+        return start(client.createProject(message.split("\n")[0]!.slice(0, 90)), message);
+      }
+      case "POST clients/:id/projects/:item":
+        return start(itemId!, (await body(req, UserMessage)).message);
+      case "POST clients/:id/approvals/:item": {
+        const { decision, note } = await body(req, Decision);
+        client.decideApproval(itemId!, decision, note);
+        return { ok: true };
+      }
+    }
+    throw new NotFound("Not found");
+  }
+
+  return createServer(async (req, res) => {
+    const send = (status: number, value: unknown) => {
+      res.writeHead(status, { "content-type": "application/json", "cache-control": "no-store" });
+      res.end(JSON.stringify(value));
+    };
+    try {
+      // The app has no login, so it only answers to this computer's own address.
+      if (!/^(localhost|127\.0\.0\.1)(:\d+)?$/.test(req.headers.host ?? "")) return send(403, { error: "Forbidden" });
+      if (req.method === "GET" && req.url === "/") {
+        res.writeHead(200, {
+          "content-type": "text/html; charset=utf-8",
+          "content-security-policy": "default-src 'self'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; frame-ancestors 'none'",
+        });
+        return res.end(page());
+      }
+      send(200, await route(req));
+    } catch (error) {
+      if (error instanceof BadRequest) return send(error.status, { error: error.message });
+      if (error instanceof NotFound) return send(404, { error: error.message });
+      if (error instanceof Conflict) return send(409, { error: error.message });
+      console.error(error);
+      send(500, { error: "Something went wrong. See the terminal for details." });
+    }
+  });
+}
+
+if (process.argv[1] === fileURLToPath(import.meta.url)) {
+  const dataDir = fileURLToPath(new URL("../data/", import.meta.url));
+  mkdirSync(dataDir, { recursive: true });
+  const store = new Store(`${dataDir}kishtara.db`);
+  const port = Number(process.env.PORT ?? 4200);
+  createApp(store, createLlm()).listen(port, "127.0.0.1", () => {
+    store.recoverInterrupted(); // after the port is ours, so a second copy cannot disturb a running one
+    console.log(`KISHTARA Marketing OS: http://localhost:${port}`);
+  });
+}

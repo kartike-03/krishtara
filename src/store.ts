@@ -1,0 +1,246 @@
+import { DatabaseSync } from "node:sqlite";
+import { randomUUID } from "node:crypto";
+import type { AgentId } from "./agents.ts";
+import type { BrandBrain, CampaignBrief, ExternalAction, SpecialistResult, TaskStatus } from "./domain.ts";
+
+const SCHEMA = `
+CREATE TABLE IF NOT EXISTS clients (
+  id TEXT PRIMARY KEY, name TEXT NOT NULL, brain TEXT NOT NULL DEFAULT '{}', created_at TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS projects (
+  id TEXT PRIMARY KEY, client_id TEXT NOT NULL REFERENCES clients(id), title TEXT NOT NULL,
+  status TEXT NOT NULL, error TEXT, history TEXT NOT NULL DEFAULT '[]', container TEXT,
+  input_tokens INTEGER NOT NULL DEFAULT 0, output_tokens INTEGER NOT NULL DEFAULT 0, created_at TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS chat (
+  seq INTEGER PRIMARY KEY AUTOINCREMENT, client_id TEXT NOT NULL, project_id TEXT NOT NULL REFERENCES projects(id),
+  role TEXT NOT NULL, text TEXT NOT NULL, at TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS campaigns (
+  id TEXT PRIMARY KEY, client_id TEXT NOT NULL, project_id TEXT NOT NULL REFERENCES projects(id),
+  brief TEXT NOT NULL, created_at TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS tasks (
+  id TEXT PRIMARY KEY, client_id TEXT NOT NULL, project_id TEXT NOT NULL REFERENCES projects(id),
+  agent TEXT NOT NULL, brief TEXT NOT NULL, status TEXT NOT NULL, result TEXT,
+  created_at TEXT NOT NULL, updated_at TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS approvals (
+  id TEXT PRIMARY KEY, client_id TEXT NOT NULL, task_id TEXT NOT NULL REFERENCES tasks(id),
+  action TEXT NOT NULL, status TEXT NOT NULL, note TEXT, created_at TEXT NOT NULL, decided_at TEXT);
+CREATE TABLE IF NOT EXISTS audit (
+  seq INTEGER PRIMARY KEY AUTOINCREMENT, client_id TEXT NOT NULL, at TEXT NOT NULL,
+  actor TEXT NOT NULL, event TEXT NOT NULL, detail TEXT NOT NULL);
+CREATE TRIGGER IF NOT EXISTS audit_no_update BEFORE UPDATE ON audit BEGIN SELECT RAISE(ABORT, 'audit log is append-only'); END;
+CREATE TRIGGER IF NOT EXISTS audit_no_delete BEFORE DELETE ON audit BEGIN SELECT RAISE(ABORT, 'audit log is append-only'); END;
+`;
+
+export interface TaskBrief {
+  campaign_id: string | null;
+  objective: string;
+  business_context: string;
+  instructions: string;
+  required_inputs: string;
+  expected_output: string;
+  priority: "high" | "medium" | "low";
+  depends_on: string[];
+  external_action: ExternalAction;
+  quality_criteria: string[];
+}
+export interface Task {
+  id: string;
+  project_id: string;
+  agent: AgentId;
+  brief: TaskBrief;
+  status: TaskStatus;
+  result: SpecialistResult | null;
+  created_at: string;
+  updated_at: string;
+}
+export interface Project {
+  id: string;
+  title: string;
+  status: "RUNNING" | "IDLE" | "FAILED";
+  error: string | null;
+  input_tokens: number;
+  output_tokens: number;
+  created_at: string;
+}
+export interface Approval {
+  id: string;
+  task_id: string;
+  action: ExternalAction;
+  status: "PENDING" | "APPROVED" | "REJECTED";
+  note: string | null;
+  created_at: string;
+  decided_at: string | null;
+}
+
+const now = () => new Date().toISOString();
+const newId = (prefix: string) => `${prefix}_${randomUUID().replaceAll("-", "").slice(0, 10)}`;
+type Row = Record<string, any>;
+
+export class NotFound extends Error {}
+export class Conflict extends Error {}
+
+export class Store {
+  readonly db: DatabaseSync;
+
+  constructor(path: string) {
+    this.db = new DatabaseSync(path);
+    this.db.exec("PRAGMA foreign_keys = ON;");
+    this.db.exec(SCHEMA);
+  }
+
+  /** Work that was in flight when the app stopped is reported as failed, not left "running". */
+  recoverInterrupted() {
+    const t = now();
+    const message = "The app stopped while this was running.";
+    const result: SpecialistResult = { status: "FAILED", output: "", evidence: [], issues: [message], recommendations: [], next_action: "Run the task again." };
+    const tasks = this.db.prepare("SELECT id, client_id FROM tasks WHERE status IN ('PENDING','IN_PROGRESS')").all() as Row[];
+    for (const row of tasks) {
+      this.db.prepare("UPDATE tasks SET status='FAILED', result=?, updated_at=? WHERE id=?").run(JSON.stringify(result), t, row.id);
+      new ClientStore(this.db, row.client_id).audit("system", "task.interrupted", { task_id: row.id });
+    }
+    this.db.prepare("UPDATE projects SET status='FAILED', error=? WHERE status='RUNNING'").run(message);
+  }
+
+  listClients() {
+    return this.db.prepare("SELECT id, name FROM clients ORDER BY name").all() as { id: string; name: string }[];
+  }
+
+  createClient(name: string, brain: BrandBrain = {}) {
+    const id = newId("client");
+    this.db.prepare("INSERT INTO clients (id, name, brain, created_at) VALUES (?,?,?,?)").run(id, name, JSON.stringify(brain), now());
+    const client = new ClientStore(this.db, id);
+    client.audit("user", "client.created", { name });
+    return client;
+  }
+
+  /** The only way to reach client data: everything on the result is limited to that client. */
+  client(id: string) {
+    if (!this.db.prepare("SELECT 1 FROM clients WHERE id=?").get(id)) throw new NotFound("Client not found");
+    return new ClientStore(this.db, id);
+  }
+}
+
+export class ClientStore {
+  private readonly db: DatabaseSync;
+  readonly id: string;
+
+  constructor(db: DatabaseSync, id: string) {
+    this.db = db;
+    this.id = id;
+  }
+
+  audit(actor: string, event: string, detail: object) {
+    this.db.prepare("INSERT INTO audit (client_id, at, actor, event, detail) VALUES (?,?,?,?,?)").run(this.id, now(), actor, event, JSON.stringify(detail));
+  }
+  auditLog(limit = 200) {
+    const rows = this.db.prepare("SELECT seq, at, actor, event, detail FROM audit WHERE client_id=? ORDER BY seq DESC LIMIT ?").all(this.id, limit) as Row[];
+    return rows.map((r) => ({ ...r, detail: JSON.parse(r.detail) }));
+  }
+
+  brandBrain(): { name: string; brain: BrandBrain } {
+    const row = this.db.prepare("SELECT name, brain FROM clients WHERE id=?").get(this.id) as Row;
+    return { name: row.name, brain: JSON.parse(row.brain) };
+  }
+  updateBrain(changes: BrandBrain, actor: string) {
+    const brain = { ...this.brandBrain().brain, ...changes };
+    this.db.prepare("UPDATE clients SET brain=? WHERE id=?").run(JSON.stringify(brain), this.id);
+    this.audit(actor, "brand_brain.updated", { changes });
+  }
+
+  createProject(title: string) {
+    const id = newId("proj");
+    this.db.prepare("INSERT INTO projects (id, client_id, title, status, created_at) VALUES (?,?,?,'IDLE',?)").run(id, this.id, title, now());
+    this.audit("user", "project.created", { project_id: id, title });
+    return id;
+  }
+  listProjects() {
+    return this.db
+      .prepare("SELECT id, title, status, error, input_tokens, output_tokens, created_at FROM projects WHERE client_id=? ORDER BY created_at DESC, rowid DESC")
+      .all(this.id) as unknown as Project[];
+  }
+  /** Marks the project as running, or throws if it already is, so two loops never share one history. */
+  startProject(id: string) {
+    const done = this.db.prepare("UPDATE projects SET status='RUNNING', error=NULL WHERE id=? AND client_id=? AND status<>'RUNNING'").run(id, this.id);
+    if (done.changes) return;
+    if (this.listProjects().some((p) => p.id === id)) throw new Conflict("The CMO is still working on this project");
+    throw new NotFound("Project not found");
+  }
+  finishProject(id: string, error: string | null) {
+    this.db.prepare("UPDATE projects SET status=?, error=? WHERE id=? AND client_id=?").run(error ? "FAILED" : "IDLE", error, id, this.id);
+    if (error) this.audit("system", "project.failed", { project_id: id, error });
+  }
+  history(id: string): { messages: any[]; container: string | null } {
+    const row = this.db.prepare("SELECT history, container FROM projects WHERE id=? AND client_id=?").get(id, this.id) as Row | undefined;
+    if (!row) throw new NotFound("Project not found");
+    return { messages: JSON.parse(row.history), container: row.container };
+  }
+  saveHistory(id: string, messages: unknown[], container: string | null) {
+    this.db.prepare("UPDATE projects SET history=?, container=? WHERE id=? AND client_id=?").run(JSON.stringify(messages), container, id, this.id);
+  }
+  addUsage(id: string, input: number, output: number) {
+    this.db.prepare("UPDATE projects SET input_tokens=input_tokens+?, output_tokens=output_tokens+? WHERE id=? AND client_id=?").run(input, output, id, this.id);
+  }
+
+  addChat(projectId: string, role: "user" | "cmo", text: string) {
+    this.db.prepare("INSERT INTO chat (client_id, project_id, role, text, at) VALUES (?,?,?,?,?)").run(this.id, projectId, role, text, now());
+  }
+  chat() {
+    return this.db.prepare("SELECT seq, project_id, role, text, at FROM chat WHERE client_id=? ORDER BY seq").all(this.id);
+  }
+
+  createCampaign(projectId: string, brief: CampaignBrief) {
+    const id = newId("camp");
+    this.db.prepare("INSERT INTO campaigns (id, client_id, project_id, brief, created_at) VALUES (?,?,?,?,?)").run(id, this.id, projectId, JSON.stringify(brief), now());
+    this.audit("cmo", "campaign.created", { campaign_id: id, name: brief.name });
+    return id;
+  }
+  listCampaigns() {
+    const rows = this.db.prepare("SELECT id, project_id, brief, created_at FROM campaigns WHERE client_id=? ORDER BY created_at").all(this.id) as Row[];
+    return rows.map((r) => ({ ...r, brief: JSON.parse(r.brief) as CampaignBrief })) as { id: string; project_id: string; brief: CampaignBrief; created_at: string }[];
+  }
+
+  createTask(projectId: string, agent: AgentId, brief: TaskBrief) {
+    const id = newId("task");
+    const t = now();
+    this.db.prepare("INSERT INTO tasks (id, client_id, project_id, agent, brief, status, created_at, updated_at) VALUES (?,?,?,?,?,'PENDING',?,?)")
+      .run(id, this.id, projectId, agent, JSON.stringify(brief), t, t);
+    this.audit("cmo", "task.assigned", { task_id: id, agent, objective: brief.objective });
+    return id;
+  }
+  setTask(id: string, status: TaskStatus, actor: string, result?: SpecialistResult) {
+    this.db.prepare("UPDATE tasks SET status=?, result=COALESCE(?, result), updated_at=? WHERE id=? AND client_id=?")
+      .run(status, result ? JSON.stringify(result) : null, now(), id, this.id);
+    this.audit(actor, "task.status", { task_id: id, status, ...(result?.issues.length ? { issues: result.issues } : {}) });
+  }
+  private toTask(r: Row) {
+    return { ...r, brief: JSON.parse(r.brief), result: r.result ? JSON.parse(r.result) : null } as Task;
+  }
+  task(id: string) {
+    const row = this.db.prepare("SELECT * FROM tasks WHERE id=? AND client_id=?").get(id, this.id) as Row | undefined;
+    return row ? this.toTask(row) : null;
+  }
+  listTasks(projectId?: string) {
+    const rows = this.db.prepare("SELECT * FROM tasks WHERE client_id=? AND (? IS NULL OR project_id=?) ORDER BY created_at, rowid")
+      .all(this.id, projectId ?? null, projectId ?? null) as Row[];
+    return rows.map((r) => this.toTask(r));
+  }
+
+  requestApproval(taskId: string, action: ExternalAction) {
+    const id = newId("appr");
+    this.db.prepare("INSERT INTO approvals (id, client_id, task_id, action, status, created_at) VALUES (?,?,?,?,'PENDING',?)").run(id, this.id, taskId, action, now());
+    this.audit("system", "approval.requested", { approval_id: id, task_id: taskId, action });
+    return id;
+  }
+  listApprovals() {
+    return this.db.prepare("SELECT id, task_id, action, status, note, created_at, decided_at FROM approvals WHERE client_id=? ORDER BY created_at DESC, rowid DESC")
+      .all(this.id) as unknown as Approval[];
+  }
+  /** Called only from the dashboard's approval route. No agent tool reaches it. */
+  decideApproval(id: string, decision: "APPROVED" | "REJECTED", note: string) {
+    const approval = this.listApprovals().find((a) => a.id === id);
+    if (!approval) throw new NotFound("Approval not found");
+    if (approval.status !== "PENDING") throw new Conflict("This was already decided");
+    this.db.prepare("UPDATE approvals SET status=?, note=?, decided_at=? WHERE id=? AND client_id=?").run(decision, note || null, now(), id, this.id);
+    this.audit("user", "approval.decided", { approval_id: id, task_id: approval.task_id, action: approval.action, decision, note, executed: false });
+    this.setTask(approval.task_id, decision === "APPROVED" ? "COMPLETED" : "NEEDS_REVISION", "user");
+  }
+}

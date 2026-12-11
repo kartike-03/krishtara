@@ -1,0 +1,241 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>KISHTARA Marketing OS</title>
+<style>
+:root { color-scheme: light dark;
+  --bg: light-dark(#f5f6f4, #121614); --panel: light-dark(#fff, #1a201d); --line: light-dark(#dbe0dc, #2e3833);
+  --ink: light-dark(#17201b, #e6ece8); --soft: light-dark(#59665f, #9aa8a0); --accent: light-dark(#0f6b4a, #5cc79a);
+  --on-accent: light-dark(#fff, #0d1a14); --warn: light-dark(#8a5300, #eab464); --bad: light-dark(#a8322a, #f08a80); }
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--bg); color: var(--ink); font: 15px/1.55 system-ui, sans-serif; display: grid; grid-template-columns: 220px 1fr; min-height: 100vh; }
+button, input, textarea, select { font: inherit; color: inherit; }
+button { cursor: pointer; border: 1px solid var(--line); background: var(--panel); border-radius: 6px; padding: 7px 14px; }
+button.primary { background: var(--accent); color: var(--on-accent); border-color: transparent; font-weight: 600; }
+button:disabled { opacity: .5; cursor: default; }
+:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+input, textarea, select { width: 100%; background: var(--panel); border: 1px solid var(--line); border-radius: 6px; padding: 8px 10px; }
+textarea { resize: vertical; }
+aside { border-right: 1px solid var(--line); padding: 20px 14px; display: flex; flex-direction: column; gap: 16px; }
+aside strong { letter-spacing: .08em; }
+aside small, .soft { color: var(--soft); }
+nav { display: flex; flex-direction: column; gap: 2px; }
+nav button { border: 0; background: none; text-align: left; display: flex; justify-content: space-between; padding: 7px 10px; }
+nav button[aria-current=page] { background: var(--panel); color: var(--accent); font-weight: 600; }
+main { padding: 24px 28px 48px; max-width: 980px; width: 100%; min-width: 0; }
+h1 { font-size: 22px; margin: 0 0 16px; text-wrap: balance; }
+.row { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
+.row > .grow { flex: 1; min-width: 180px; }
+.card { background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 14px 16px; margin-bottom: 10px; }
+.card summary { cursor: pointer; }
+.card p { margin: 6px 0; }
+.msg-user { margin-left: 12%; border-color: var(--accent); }
+.tag { font-size: 12px; font-weight: 600; white-space: nowrap; color: var(--soft); }
+.tag.COMPLETED, .tag.APPROVED { color: var(--accent); }
+.tag.AWAITING_APPROVAL, .tag.PENDING, .tag.NEEDS_REVISION { color: var(--warn); }
+.tag.FAILED, .tag.BLOCKED, .tag.REJECTED { color: var(--bad); }
+.md { overflow-wrap: anywhere; }
+.md h3 { font-size: 16px; margin: 16px 0 6px; }
+.md pre, .md .scroll { overflow-x: auto; }
+table { border-collapse: collapse; font-size: 14px; }
+th, td { border: 1px solid var(--line); padding: 5px 9px; text-align: left; vertical-align: top; }
+label { display: block; font-weight: 600; margin: 0 0 14px; }
+label > * { font-weight: 400; margin-top: 4px; }
+.error { color: var(--bad); }
+#toast { position: fixed; bottom: 20px; right: 20px; max-width: 420px; margin: 0; }
+#toast:empty { display: none; }
+@media (max-width: 720px) { body { display: block; } aside { border-right: 0; border-bottom: 1px solid var(--line); } nav { flex-direction: row; flex-wrap: wrap; } main { padding: 20px 16px; } }
+</style>
+</head>
+<body>
+<aside>
+  <div><strong>KISHTARA</strong><br><small>Marketing OS</small></div>
+  <label>Client<select id="client"></select></label>
+  <nav id="nav"></nav>
+</aside>
+<main id="main"></main>
+<div id="toast" class="card error" role="alert"></div>
+<script>
+const $ = (id) => document.getElementById(id);
+// Builds elements with text nodes only, so model output can never become HTML.
+function h(tag, props, ...kids) {
+  const el = document.createElement(tag);
+  for (const [k, v] of Object.entries(props ?? {})) k.startsWith("aria-") ? el.setAttribute(k, v) : (el[k] = v);
+  el.append(...kids.flat().filter((k) => k != null && k !== false));
+  return el;
+}
+async function api(path, method = "GET", body) {
+  const res = await fetch("/api/" + path, { method, headers: body ? { "content-type": "application/json" } : {}, body: body && JSON.stringify(body) });
+  const json = await res.json();
+  if (!res.ok) throw new Error(json.error);
+  return json;
+}
+let toastTimer;
+function toast(message) { $("toast").textContent = message; clearTimeout(toastTimer); toastTimer = setTimeout(() => ($("toast").textContent = ""), 7000); }
+const attempt = (fn) => async (event) => {
+  event?.preventDefault?.();
+  try { await fn(event); } catch (error) { toast(error.message); }
+};
+
+function inline(text) {
+  return text.split(/(\*\*[^*]+\*\*|`[^`]+`)/).map((part) =>
+    /^\*\*.+\*\*$/.test(part) ? h("strong", null, part.slice(2, -2)) : /^`.+`$/.test(part) ? h("code", null, part.slice(1, -1)) : part);
+}
+function markdown(text) {
+  const out = h("div", { className: "md" });
+  const lines = text.split("\n");
+  const cells = (line) => line.trim().replace(/^\||\|$/g, "").split("|").map((c) => c.trim());
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i];
+    let m;
+    if (!line.trim()) continue;
+    if (line.startsWith("```")) {
+      const code = [];
+      while (++i < lines.length && !lines[i].startsWith("```")) code.push(lines[i]);
+      out.append(h("pre", null, code.join("\n")));
+    } else if ((m = line.match(/^#+\s+(.*)/))) out.append(h("h3", null, inline(m[1])));
+    else if (line.trim().startsWith("|") && /^[\s|:-]+$/.test(lines[i + 1] ?? "")) {
+      const table = h("table", null, h("tr", null, cells(line).map((c) => h("th", null, inline(c)))));
+      for (i += 2; lines[i]?.trim().startsWith("|"); i++) table.append(h("tr", null, cells(lines[i]).map((c) => h("td", null, inline(c)))));
+      i--;
+      out.append(h("div", { className: "scroll" }, table));
+    } else if ((m = line.match(/^(\s*)([-*]|\d+\.)\s+(.*)/))) {
+      const item = h("div", null, m[2] === "-" || m[2] === "*" ? "• " : m[2] + " ", inline(m[3]));
+      item.style.paddingLeft = 8 + m[1].length * 8 + "px";
+      out.append(item);
+    } else out.append(h("p", null, inline(line)));
+  }
+  return out;
+}
+
+const VIEWS = { cmo: "CMO", tasks: "Tasks", approvals: "Approvals", campaigns: "Campaigns", brain: "Brand Brain", activity: "Activity" };
+let meta, state, clientId, view = "cmo", projectId = null, lastDrawn = "";
+const opened = new Set(), notes = {};
+const label = (s) => s.toLowerCase().replaceAll("_", " ").replace(/^./, (c) => c.toUpperCase());
+const tag = (s) => h("span", { className: "tag " + s }, label(s));
+const when = (iso) => new Date(iso).toLocaleString([], { dateStyle: "medium", timeStyle: "short" });
+const list = (title, items) => items?.length ? [h("h3", null, title), h("ul", null, items.map((i) => h("li", null, i)))] : [];
+function details(id, summary, ...kids) {
+  return h("details", { className: "card", open: opened.has(id), ontoggle: (e) => (e.target.open ? opened.add(id) : opened.delete(id)) }, h("summary", null, summary), ...kids);
+}
+
+function drawNav() {
+  const waiting = state?.approvals.filter((a) => a.status === "PENDING").length;
+  $("nav").replaceChildren(...Object.entries(VIEWS).map(([id, name]) =>
+    h("button", { onclick: () => { view = id; draw(true); }, "aria-current": view === id ? "page" : "false" }, name, id === "approvals" && waiting ? h("span", { className: "tag PENDING" }, waiting) : null)));
+}
+function taskResult(t) {
+  const r = t.result;
+  if (!r) return h("p", { className: "soft" }, "No result yet.");
+  return h("div", null, r.output && markdown(r.output), h("div", { className: "md" }, list("Evidence", r.evidence), list("Issues and assumptions", r.issues), list("Recommendations", r.recommendations), r.next_action && h("p", null, h("strong", null, "Next: "), r.next_action)));
+}
+
+const DRAW = {
+  cmo() {
+    const project = state.projects.find((p) => p.id === projectId);
+    const running = project?.status === "RUNNING";
+    const active = state.tasks.filter((t) => t.project_id === projectId && t.status === "IN_PROGRESS");
+    const box = h("textarea", { id: "draft", rows: 4, placeholder: project ? "Reply to the CMO" : "For example: plan a four-week launch campaign for our new product" });
+    box.setAttribute("aria-label", "Message to the CMO");
+    const send = h("button", { className: "primary", disabled: running }, project ? "Send" : "Start project");
+    const picker = h("select", { onchange: (e) => { projectId = e.target.value || null; draw(true); }, "aria-label": "Project" },
+      h("option", { value: "" }, "New project"), state.projects.map((p) => h("option", { value: p.id, selected: p.id === projectId }, p.title)));
+    return [
+      h("h1", null, project ? project.title : "What should marketing achieve?"),
+      state.projects.length > 0 && h("div", { className: "card" }, picker),
+      state.chat.filter((c) => c.project_id === projectId).map((c) =>
+        h("div", { className: "card" + (c.role === "user" ? " msg-user" : "") }, h("span", { className: "tag" }, c.role === "user" ? "You" : "CMO"), markdown(c.text))),
+      running && h("p", { className: "soft", role: "status" }, active.length ? "Working: " + active.map((t) => meta.agents[t.agent]).join(", ") : "The CMO is thinking"),
+      project?.error && h("p", { className: "error" }, project.error),
+      h("form", { onsubmit: attempt(async () => {
+        const message = box.value.trim();
+        if (!message) return;
+        const res = await api(`clients/${clientId}/projects${project ? "/" + projectId : ""}`, "POST", { message });
+        projectId = res.id; box.value = "";
+        await refresh(true);
+      }) }, box, h("p", { className: "row" }, send, project && h("span", { className: "soft" }, `${(project.input_tokens + project.output_tokens).toLocaleString()} tokens used`))),
+    ];
+  },
+  tasks: () => [h("h1", null, "Tasks"), state.tasks.length ? [...state.tasks].reverse().map((t) =>
+    details(t.id, h("span", null, h("strong", null, meta.agents[t.agent]), " ", tag(t.status), h("br"), t.brief.objective), h("p", { className: "soft" }, `${t.id} · ${when(t.created_at)}`), taskResult(t)))
+    : h("p", { className: "soft" }, "Tasks appear here when the CMO assigns work.")],
+  approvals: () => [h("h1", null, "Approvals"),
+    h("p", { className: "soft" }, "No publishing, ad or email accounts are connected. Approving marks the work as ready to use, and nothing is sent or published."),
+    state.approvals.length ? state.approvals.map((a) => {
+      const t = state.tasks.find((t) => t.id === a.task_id);
+      const head = h("span", null, h("strong", null, label(a.action)), " ", tag(a.status), h("br"), t.brief.objective);
+      if (a.status !== "PENDING") return details(a.id, head, a.note && h("p", null, h("strong", null, "Your note: "), a.note), taskResult(t));
+      const note = h("input", { id: "note-" + a.id, value: notes[a.id] ?? "", placeholder: "Note (say what to change if you reject)", oninput: (e) => (notes[a.id] = e.target.value) });
+      note.setAttribute("aria-label", "Approval note");
+      const decide = (decision) => attempt(async () => { await api(`clients/${clientId}/approvals/${a.id}`, "POST", { decision, note: notes[a.id] ?? "" }); await refresh(true); });
+      return h("div", { className: "card" }, head, h("p", { className: "soft" }, `Prepared by ${meta.agents[t.agent]}`), taskResult(t),
+        h("div", { className: "row" }, h("div", { className: "grow" }, note), h("button", { className: "primary", onclick: decide("APPROVED") }, "Approve"), h("button", { onclick: decide("REJECTED") }, "Reject")));
+    }) : h("p", { className: "soft" }, "Nothing is waiting for you.")],
+  campaigns: () => [h("h1", null, "Campaigns"), state.campaigns.length ? [...state.campaigns].reverse().map((c) =>
+    details(c.id, h("strong", null, c.brief.name), h("div", { className: "scroll" }, h("table", null, Object.entries(c.brief).map(([k, v]) => h("tr", null, h("th", null, label(k)), h("td", null, Array.isArray(v) ? v.join("; ") : v)))))))
+    : h("p", { className: "soft" }, "Campaign briefs appear here once the CMO plans one.")],
+  brain() {
+    const inputs = {};
+    return [h("h1", null, `Brand Brain: ${state.name}`), h("p", { className: "soft" }, "Every agent works from these facts. Leave a field empty if you don't know, and the CMO will ask."),
+      h("form", { onsubmit: attempt(async () => {
+        const changed = Object.fromEntries(Object.entries(inputs).map(([k, el]) => [k, el.value.trim()]).filter(([k, v]) => v !== (state.brain[k] ?? "")));
+        if (Object.keys(changed).length) await api(`clients/${clientId}/brain`, "PUT", changed);
+        await refresh(true);
+      }) }, Object.entries(meta.fields).map(([k, name]) => h("label", null, name, (inputs[k] = h("textarea", { rows: 2, value: state.brain[k] ?? "" })))), h("button", { className: "primary" }, "Save Brand Brain"))];
+  },
+  activity: () => [h("h1", null, "Activity"), h("p", { className: "soft" }, "The latest 200 entries of the permanent audit log."), h("div", { className: "scroll" }, h("table", null,
+    h("tr", null, ["Time", "Who", "Event", "Detail"].map((t) => h("th", null, t))),
+    state.audit.map((a) => h("tr", null, h("td", null, when(a.at)), h("td", null, a.actor), h("td", null, a.event), h("td", { className: "md" }, JSON.stringify(a.detail))))))],
+};
+
+function draw(force) {
+  drawNav();
+  if (!state) return drawWelcome();
+  const snapshot = JSON.stringify(state);
+  // Redraw only when something changed, and never while the Brand Brain form is being edited.
+  if (!force && (snapshot === lastDrawn || view === "brain")) return;
+  lastDrawn = snapshot;
+  const draft = $("draft")?.value, focused = document.activeElement?.id, caret = document.activeElement?.selectionStart;
+  $("main").replaceChildren(...DRAW[view]().flat(2).filter(Boolean));
+  if ($("draft") && draft) $("draft").value = draft;
+  if (focused && $(focused) && $("main").contains($(focused))) { $(focused).focus(); if (caret != null) $(focused).setSelectionRange?.(caret, caret); }
+}
+function drawWelcome() {
+  const name = h("input", { required: true, maxLength: 200 });
+  $("main").replaceChildren(h("h1", null, "Add a client"), h("form", { className: "card", onsubmit: attempt(async () => {
+    const { id } = await api("clients", "POST", { name: name.value });
+    view = "brain";
+    await loadClients(id);
+  }) }, h("label", null, "Business name", name), h("button", { className: "primary" }, "Add client")));
+}
+async function refresh(force) {
+  if (!clientId) return;
+  const asked = clientId, next = await api(`clients/${asked}`);
+  if (asked !== clientId) return;
+  state = next;
+  draw(force);
+}
+async function loadClients(select) {
+  const clients = await api("clients");
+  clientId = select ?? clients[0]?.id ?? null;
+  $("client").replaceChildren(...clients.map((c) => h("option", { value: c.id, selected: c.id === clientId }, c.name)), h("option", { value: "", selected: !clientId }, "Add a client"));
+  await switchClient();
+}
+async function switchClient() {
+  state = null;
+  if (!clientId) return draw(true);
+  const asked = clientId, next = await api(`clients/${asked}`);
+  if (asked !== clientId) return;
+  state = next;
+  projectId = state.projects[0]?.id ?? null;
+  $("main").replaceChildren(); // an unsent message must not carry over to another client
+  draw(true);
+}
+$("client").onchange = attempt(async (e) => { clientId = e.target.value || null; await switchClient(); });
+attempt(async () => { meta = await api("meta"); await loadClients(); })();
+setInterval(() => { if (!document.hidden) refresh().catch((e) => toast("Lost contact with KISHTARA: " + e.message)); }, 2000);
+</script>
+</body>
+</html>
