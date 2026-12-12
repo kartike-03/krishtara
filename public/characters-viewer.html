@@ -1,0 +1,27 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>KISHTARA Character Preview</title>
+<link rel="stylesheet" href="/characters/viewer.css">
+</head>
+<body>
+<div id="stage" aria-label="3D character preview. Drag to rotate, scroll or pinch to zoom."></div>
+<div id="bar">
+  <div class="group" role="group" aria-label="Character">
+    <button data-show="claude">Claude AI</button><button data-show="human">Human</button><button data-show="both">Both together</button>
+  </div>
+  <div class="group">
+    <button id="play" aria-pressed="true">Pause</button><button id="reset">Reset view</button><button id="bg">Ivory background</button>
+  </div>
+</div>
+<div id="panel">
+  <div id="target" class="group" role="group" aria-label="Character to direct" hidden></div>
+  <h3>Expressions</h3><div id="expressions" class="chips"></div>
+  <h3>Animations</h3><div id="animations" class="chips"></div>
+  <p id="status" class="soft" role="status">Loading the 3D models…</p>
+</div>
+<script type="module" src="/characters/viewer.js"></script>
+</body>
+</html>

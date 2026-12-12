@@ -6,3 +6,7 @@ node_modules/
 data/
 output/
 *.env
+
+# Character build backups (each rebuild moves the previous files here)
+assets/characters/backups/
+__pycache__/

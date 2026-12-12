@@ -19,6 +19,7 @@ import { Conflict, NotFound, Store } from "./store.ts";
 import { draftPreview, palette, templateGallery } from "./visual.ts";
 import type { Renderer } from "./render.ts";
 import { decideVideo, exportVideoZip, makeWeekReels, regenerateScene, runVideo, SceneEdit, startVideo, VideoOptions, videoFile, videoReady, videoState, type VideoDeps } from "./reel-video.ts";
+import { characterFile, characterLibrary, CHARACTER_ROOT, ClipRequest, clipVideo, findBlender, listClips, recoverClips, startClip, type ClipDeps } from "./characters.ts";
 import { decideVisuals, editSlide, exportZip, regenerateSlide, rendererReady, runVisuals, setFile, SlideEdit, startVisuals, studioState, type StudioDeps } from "./studio.ts";
 
 /** The only files served from brand/. */
@@ -110,7 +111,14 @@ export interface AppOptions {
   video?: Partial<Pick<VideoDeps, "renderSilent" | "speak" | "voices" | "musicDir">>;
   /** Make Reel videos automatically once a week's drafts reach the approval queue. */
   autoReels?: boolean;
+  /** Replaces parts of the Character Studio (asset folder, Blender), for tests. */
+  characters?: Partial<ClipDeps>;
 }
+
+/** three.js modules the character viewer may load, served from node_modules (no CDN). */
+const THREE_FILES = new Set(["build/three.module.js", "build/three.core.js", "examples/jsm/loaders/GLTFLoader.js", "examples/jsm/controls/OrbitControls.js",
+  "examples/jsm/environments/RoomEnvironment.js", "examples/jsm/utils/BufferGeometryUtils.js", "examples/jsm/utils/SkeletonUtils.js"]);
+const VIEWER_CSP = "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' blob: data:; connect-src 'self' blob: data:; font-src 'self'; frame-ancestors 'self'";
 
 /** Reads one cookie. Only the OAuth nonce is ever set. */
 const cookie = (req: IncomingMessage, name: string) => req.headers.cookie?.split(";").map((c) => c.trim().split("=")).find(([k]) => k === name)?.[1];
@@ -120,6 +128,7 @@ export function createApp(store: Store, llm: Llm, engine: EngineStatus = async (
   const ig: IgDeps = options.instagram ?? { config: null, key: null, dir: fileURLToPath(new URL("../data/instagram/", import.meta.url)) };
   const studio: StudioDeps = { llm, root: options.outputDir ?? fileURLToPath(new URL("../output/", import.meta.url)), ...(options.openRenderer ? { open: options.openRenderer } : {}) };
   const video: VideoDeps = { ...studio, ...options.video };
+  const chars: ClipDeps = { root: CHARACTER_ROOT, dir: `${studio.root.replace(/\/$/, "")}/characters/clips`, ...options.characters };
 
   /** /output/:client/:set/:file serves one generated slide, its preview, metadata or the ZIP. */
   function output(path: string): { type: string; data: Buffer; download?: string } {
@@ -157,6 +166,17 @@ export function createApp(store: Store, llm: Llm, engine: EngineStatus = async (
 
     if (at === "GET meta") {
       return { engine: await engine(), video: await videoReady(), checklist: CHECKLIST, fields: BRAND_BRAIN_FIELDS, agents: Object.fromEntries(Object.entries(AGENTS).map(([id, a]) => [id, a.name])) };
+    }
+    if (at === "GET characters") {
+      return { ...characterLibrary(chars.root), clips: listClips(chars), blender: !!(chars.blender ?? findBlender)() };
+    }
+    if (at === "POST characters/:id" && clientId === "clips") {
+      try {
+        return { id: startClip(chars, await body(req, ClipRequest)).id };
+      } catch (error) {
+        if (error instanceof BadRequest) throw error;
+        throw new BadRequest(400, (error as Error).message);
+      }
     }
     if (at === "GET clients") return store.listClients();
     if (at === "POST clients") return { id: store.createClient((await body(req, NewClient)).name).id };
@@ -376,6 +396,48 @@ export function createApp(store: Store, llm: Llm, engine: EngineStatus = async (
         res.writeHead(200, { ...head, "content-length": size });
         return createReadStream(file.path).pipe(res);
       }
+      if (req.method === "GET" && path === "/characters/viewer") {
+        res.writeHead(200, { "content-type": "text/html; charset=utf-8", "cache-control": "no-cache", "content-security-policy": VIEWER_CSP });
+        return res.end(readFileSync(new URL("../public/characters-viewer.html", import.meta.url)));
+      }
+      if (req.method === "GET" && (path === "/characters/viewer.js" || path === "/characters/viewer.css")) {
+        res.writeHead(200, { "content-type": path.endsWith(".js") ? "text/javascript; charset=utf-8" : "text/css; charset=utf-8", "cache-control": "no-cache", "x-content-type-options": "nosniff" });
+        return res.end(readFileSync(new URL(`../public/characters-${path.split("/").pop()}`, import.meta.url)));
+      }
+      if (req.method === "GET" && path.startsWith("/vendor/three/")) {
+        const rel = path.slice("/vendor/three/".length);
+        if (!THREE_FILES.has(rel)) throw new NotFound("Not found");
+        // The examples import the bare specifier "three"; point it at the served build instead of an import map.
+        const code = readFileSync(new URL(`../node_modules/three/${rel}`, import.meta.url), "utf8").replace(/from\s*(['"])three\1/g, "from '/vendor/three/build/three.module.js'");
+        res.writeHead(200, { "content-type": "text/javascript; charset=utf-8", "cache-control": "max-age=86400", "x-content-type-options": "nosniff" });
+        return res.end(code);
+      }
+      if (req.method === "GET" && path.startsWith("/characters/assets/")) {
+        const file = characterFile(chars.root ?? CHARACTER_ROOT, decodeURIComponent(path.slice("/characters/assets/".length)));
+        if (!file) throw new NotFound("Not found");
+        res.writeHead(200, { "content-type": file.type, "cache-control": "no-cache", "x-content-type-options": "nosniff",
+          ...(file.download ? { "content-disposition": `attachment; filename="${path.split("/").pop()}"` } : {}) });
+        return createReadStream(file.path).pipe(res);
+      }
+      if (req.method === "GET" && /^\/characters\/clips\/clip_\w+\.mp4$/.test(path)) {
+        const id = path.split("/").pop()!.slice(0, -4);
+        const file = clipVideo(chars, id);
+        if (!file) throw new NotFound("Not found");
+        const size = statSync(file).size;
+        const download = new URL(req.url ?? "/", "http://localhost").searchParams.has("download");
+        const head = { "content-type": "video/mp4", "accept-ranges": "bytes", "cache-control": "no-cache", "x-content-type-options": "nosniff",
+          ...(download ? { "content-disposition": `attachment; filename="kishtara-characters-${id}.mp4"` } : {}) };
+        const range = req.headers.range?.match(/^bytes=(\d*)-(\d*)$/);
+        if (range && (range[1] || range[2])) {
+          const startAt = range[1] ? Number(range[1]) : Math.max(0, size - Number(range[2]));
+          const end = range[1] && range[2] ? Math.min(size - 1, Number(range[2])) : size - 1;
+          if (startAt >= size || startAt > end) { res.writeHead(416, { "content-range": `bytes */${size}` }); return res.end(); }
+          res.writeHead(206, { ...head, "content-range": `bytes ${startAt}-${end}/${size}`, "content-length": end - startAt + 1 });
+          return createReadStream(file, { start: startAt, end }).pipe(res);
+        }
+        res.writeHead(200, { ...head, "content-length": size });
+        return createReadStream(file).pipe(res);
+      }
       if (req.method === "GET" && path === "/auth/instagram/callback") return callback(req, res);
       if (req.method === "GET" && path.startsWith("/ig-media/")) {
         const [, , clientId = "", name = ""] = path.split("/");
@@ -429,6 +491,7 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
   const handler = createApp(store, api ? createApiLlm() : claudeCodeLlm, engine, { instagram, dashboardPort: port, autoReels: process.env.KISHTARA_AUTO_REELS !== "0" });
   handler.listen(port, "127.0.0.1", () => {
     store.recoverInterrupted(); // after the port is ours, so a second copy cannot disturb a running one
+    recoverClips({ dir: fileURLToPath(new URL("../output/characters/clips/", import.meta.url)) });
     console.log(`KISHTARA Marketing OS: http://localhost:${port}`);
     void engine().then((e) => console.log(`Model: ${e.label}`));
     startScheduler(instagram, store);

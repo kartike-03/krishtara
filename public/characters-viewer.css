@@ -1,0 +1,30 @@
+@font-face { font-family: "Playfair Display"; font-weight: 600; src: url("/brand/playfair-display-latin-600-normal.woff2") format("woff2"); }
+@font-face { font-family: Inter; font-weight: 400; src: url("/brand/inter-latin-400-normal.woff2") format("woff2"); }
+@font-face { font-family: Inter; font-weight: 600; src: url("/brand/inter-latin-600-normal.woff2") format("woff2"); }
+:root { --burgundy: #3A0E0F; --accent: #641717; --ivory: #FFF7F5; --charcoal: #1A1A1A; }
+* { box-sizing: border-box; }
+html, body { margin: 0; height: 100%; overflow: hidden; font: 14px/1.4 Inter, system-ui, sans-serif; color: var(--ivory); }
+body { background: radial-gradient(120% 90% at 50% 30%, #6a1d1f 0%, var(--burgundy) 55%, #1f0708 100%); }
+body.ivory { background: radial-gradient(120% 90% at 50% 30%, #ffffff 0%, var(--ivory) 60%, #efe3df 100%); color: var(--charcoal); }
+#stage { position: absolute; inset: 0; }
+#stage canvas { display: block; outline: none; width: 100%; height: 100%; }
+#bar { position: absolute; top: 12px; left: 12px; right: 12px; display: flex; flex-wrap: wrap; gap: 8px; justify-content: space-between; pointer-events: none; }
+#bar > * { pointer-events: auto; }
+.group { display: inline-flex; gap: 4px; background: rgba(26, 26, 26, .45); padding: 4px; border-radius: 10px; backdrop-filter: blur(6px); }
+body.ivory .group { background: rgba(58, 14, 15, .08); }
+button { font: 600 13px Inter, system-ui, sans-serif; border: 0; border-radius: 7px; padding: 7px 11px; cursor: pointer; background: transparent; color: inherit; }
+button:hover { background: rgba(255, 247, 245, .14); }
+body.ivory button:hover { background: rgba(58, 14, 15, .1); }
+button[aria-pressed="true"], button.on { background: var(--ivory); color: var(--burgundy); }
+body.ivory button[aria-pressed="true"], body.ivory button.on { background: var(--burgundy); color: var(--ivory); }
+button:focus-visible { outline: 2px solid #f7931e; outline-offset: 2px; }
+#panel { position: absolute; left: 12px; bottom: 12px; max-width: min(560px, calc(100% - 24px)); background: rgba(26, 26, 26, .5); border-radius: 12px; padding: 10px 12px; backdrop-filter: blur(6px); }
+body.ivory #panel { background: rgba(255, 255, 255, .7); }
+#panel h3 { font: 600 15px "Playfair Display", Georgia, serif; margin: 6px 0 4px; }
+.chips { display: flex; flex-wrap: wrap; gap: 4px; }
+.chips button { background: rgba(255, 247, 245, .1); padding: 5px 9px; font-weight: 400; }
+body.ivory .chips button { background: rgba(58, 14, 15, .07); }
+.soft { opacity: .8; margin: 8px 0 0; font-size: 12.5px; }
+.error { color: #ffb4a8; }
+.chips button.on { background: var(--ivory); color: var(--burgundy); font-weight: 600; }
+body.ivory .chips button.on { background: var(--burgundy); color: var(--ivory); }

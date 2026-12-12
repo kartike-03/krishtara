@@ -1,0 +1,91 @@
+{
+  "version": 1,
+  "about": "KISHTARA's two permanent Reel characters. This file is the single source of truth: the Blender build (scripts/build_characters.py), the Character Studio and the Reel pipeline all read it. Change a character here, then rebuild with `npm run characters:build`.",
+  "references": {
+    "duo": "references/duo-reference.png",
+    "claude": "references/claude-reference.png",
+    "human": "references/human-reference.png"
+  },
+  "environment": {
+    "name": "KISHTARA studio",
+    "description": "Deep burgundy wall with the glowing ivory KISHTARA logo, a dark desk, a black plinth with an ivory light ring and K emblem, warm key light and soft rim light.",
+    "colours": { "wall": "#3A0E0F", "accent": "#641717", "ivory": "#FFF7F5", "charcoal": "#1A1A1A" }
+  },
+  "characters": {
+    "claude": {
+      "name": "Claude AI",
+      "role": "KISHTARA's AI assistant: curious, quick, helpful and a little playful. It explains, reacts and shows the AI side of every lesson.",
+      "description": "An orange, block-shaped character with a pixel-inspired silhouette: one rectangular head-body, two small black rectangular eyes, stepped side arms and four short block legs. Wears graphite headphones with ivory KISHTARA K emblems and glowing rings. Never a humanoid robot.",
+      "design_rules": [
+        "Keep the single orange block body with softly bevelled edges; never add a separate head, neck, hands or a humanoid face.",
+        "Eyes are two small black upright rectangles; expressions change only their size, position and a small dark mouth slit.",
+        "Orange stays #F7931E in neutral light; it is never recoloured to the brand burgundy.",
+        "Headphones are optional but, when worn, keep the K emblem facing outwards."
+      ],
+      "colours": { "body": "#F7931E", "eyes": "#141414", "headphones": "#2B2B2E", "cushion": "#1C1C1F", "glow": "#FFF7F5" },
+      "height_m": 0.45,
+      "files": { "blend": "models/claude.blend", "glb": "models/claude.glb", "preview": "previews/claude-hero.png" },
+      "face_mesh": "Claude_Face",
+      "expressions": {
+        "Neutral": {},
+        "Happy": { "EyesHappy": 1 },
+        "Curious": { "EyeLeftTall": 1, "LookSide": 0.4 },
+        "Confused": { "EyeLeftUp": 1, "EyeRightDown": 1 },
+        "Surprised": { "EyesWide": 1, "MouthOpen": 0.5 },
+        "Thinking": { "LookUp": 1, "LookSide": 0.6, "EyesNarrow": 0.3 },
+        "Serious": { "EyesNarrow": 1 },
+        "Excited": { "EyesWide": 0.6, "EyesHappy": 0.4, "MouthOpen": 0.8 },
+        "Talking": { "MouthOpen": 0.6 }
+      },
+      "animations": {
+        "Idle": { "description": "Slow breathing squash and a gentle bob.", "loop": true, "talk": false, "expression": "Neutral" },
+        "Talking": { "description": "Quick bounces and arm wiggles while the mouth moves.", "loop": true, "talk": true, "expression": "Talking" },
+        "Listening": { "description": "Leans and tilts towards the speaker, small nods.", "loop": true, "talk": false, "expression": "Curious" },
+        "Tilt": { "description": "A curious body tilt to one side and back.", "loop": true, "talk": false, "expression": "Curious" },
+        "Reaction": { "description": "Jumps back with squash and stretch, then settles.", "loop": false, "talk": false, "expression": "Surprised" },
+        "ExcitedBounce": { "description": "Repeated happy hops with arms up.", "loop": true, "talk": false, "expression": "Excited" },
+        "Thinking": { "description": "Slow side-to-side sway with one arm raised.", "loop": true, "talk": false, "expression": "Thinking" }
+      }
+    },
+    "human": {
+      "name": "Human",
+      "role": "A young Indian entrepreneur who runs a small business and learns to market it with AI. He asks the questions the audience has, reacts honestly and puts the advice to work.",
+      "description": "A stylised, premium 3D young Indian man: warm medium-brown skin, thick dark swept-up hair, large expressive brown eyes and a friendly, confident face. Burgundy blazer with a silver KISHTARA K pin on his left chest, white T-shirt, black trousers, black shoes and a black smartwatch on his left wrist.",
+      "design_rules": [
+        "Keep the face, hairstyle, skin tone and proportions identical in every Reel.",
+        "Always the burgundy blazer, white T-shirt, black trousers and black smartwatch on the left wrist.",
+        "The K pin sits on his left chest and is silver.",
+        "Stylised and friendly, never photoreal and never a generic cartoon businessman."
+      ],
+      "colours": { "skin": "#B9764F", "hair": "#141110", "eyes": "#5A3420", "blazer": "#6B1F2A", "tshirt": "#F2EFEA", "trousers": "#17171A", "shoes": "#1B1817", "watch": "#0E0E10", "pin": "#D8D4D2" },
+      "height_m": 1.73,
+      "files": { "blend": "models/human.blend", "glb": "models/human.glb", "preview": "previews/human-hero.png" },
+      "face_mesh": "Human_Face",
+      "expressions": {
+        "Neutral": {},
+        "Happy": { "Smile": 1, "MouthOpen": 0.3, "BrowsUp": 0.25 },
+        "Confused": { "BrowsWorried": 0.6, "BrowLeftUp": 0.6, "MouthO": 0.3, "Frown": 0.2 },
+        "Frustrated": { "BrowsDown": 1, "Frown": 0.8, "Blink": 0.25 },
+        "Curious": { "BrowLeftUp": 1, "MouthO": 0.2, "LidsWide": 0.3 },
+        "Surprised": { "BrowsUp": 1, "LidsWide": 1, "MouthO": 0.7, "MouthOpen": 0.6 },
+        "Thinking": { "BrowsDown": 0.35, "BrowLeftUp": 0.4, "Frown": 0.15, "Blink": 0.2 },
+        "Laughing": { "Smile": 1, "MouthOpen": 1, "MouthWide": 0.8, "Blink": 0.55, "BrowsUp": 0.4 },
+        "Talking": { "MouthOpen": 0.45 }
+      },
+      "animations": {
+        "Idle": { "description": "Relaxed breathing and a slight weight shift.", "loop": true, "talk": false, "expression": "Neutral" },
+        "Talking": { "description": "Small head nods and a right-hand gesture while the mouth moves.", "loop": true, "talk": true, "expression": "Talking" },
+        "Listening": { "description": "Head tilted towards Claude with slow nods.", "loop": true, "talk": false, "expression": "Curious" },
+        "Pointing": { "description": "Raises his left arm and points across towards Claude, then holds.", "loop": false, "talk": false, "expression": "Happy" },
+        "Explaining": { "description": "Both forearms up with open, moving hands.", "loop": true, "talk": true, "expression": "Talking" },
+        "HandGestures": { "description": "Alternating hand gestures for emphasis.", "loop": true, "talk": true, "expression": "Talking" },
+        "Nodding": { "description": "Agreeing nods.", "loop": true, "talk": false, "expression": "Happy" },
+        "FaceReaction": { "description": "Pulls his head back in surprise, then recovers.", "loop": false, "talk": false, "expression": "Surprised" }
+      }
+    }
+  },
+  "duo": {
+    "files": { "blend": "models/kishtara_duo.blend", "preview": "previews/duo-hero.png" },
+    "staging": "Claude stands on the black K plinth on the desk to the human's right (viewer's left); the human sits or stands beside it and turns towards Claude. Both face the camera at about three-quarter view."
+  }
+}

@@ -1,0 +1,288 @@
+{
+  "characters": {
+    "claude": {
+      "vertices": 4010,
+      "triangles": 7940,
+      "bounds_m": {
+        "width": 0.57,
+        "depth": 0.319,
+        "height": 0.453
+      },
+      "bones": [
+        "Root",
+        "Body",
+        "Arm.L",
+        "Arm.R"
+      ],
+      "shape_keys": [
+        "EyesHappy",
+        "EyesWide",
+        "EyesNarrow",
+        "EyeLeftTall",
+        "EyeLeftUp",
+        "EyeRightDown",
+        "LookSide",
+        "LookUp",
+        "MouthOpen"
+      ],
+      "actions": {
+        "Idle": {
+          "frames": 60
+        },
+        "Talking": {
+          "frames": 40
+        },
+        "Listening": {
+          "frames": 60
+        },
+        "Tilt": {
+          "frames": 60
+        },
+        "Reaction": {
+          "frames": 45
+        },
+        "ExcitedBounce": {
+          "frames": 30
+        },
+        "Thinking": {
+          "frames": 90
+        }
+      },
+      "materials": [
+        "Claude_Cushion",
+        "Claude_Emblem",
+        "Claude_Eyes",
+        "Claude_Glow",
+        "Claude_Headphones",
+        "Claude_Orange"
+      ],
+      "files": {
+        "models/claude.blend": {
+          "bytes": 294955,
+          "sha256": "62bdfa77609e574055ca0af77b6a639823f57035bc749a78f6e8ea430899716a"
+        },
+        "models/claude.glb": {
+          "bytes": 834412,
+          "sha256": "31e7e8adb4851071dcc1791749546d7c8c29893ff69d048c7ac980d4b4fd55e1"
+        },
+        "previews/claude-hero.png": {
+          "bytes": 1348096,
+          "sha256": "e690861e092aa7f3881f0ce4ea2ecc2492621d18ef1b5f1896890bd5e750587c"
+        },
+        "previews/expressions/claude-neutral.png": {
+          "bytes": 352560,
+          "sha256": "9c91154eaca652b295bf699ed60e3e8c15fff6daf147fa98360c38385eed8f70"
+        },
+        "previews/expressions/claude-happy.png": {
+          "bytes": 352098,
+          "sha256": "707b8a892803830e468905e48b3b1f4eac2d9a4cb82dcc1b34cc99bc59de8d40"
+        },
+        "previews/expressions/claude-curious.png": {
+          "bytes": 352886,
+          "sha256": "3f08cfab05a96158211930b5acb5551c0b7014821df36d4714145a464cce2d5d"
+        },
+        "previews/expressions/claude-confused.png": {
+          "bytes": 352692,
+          "sha256": "f66e94f08eb1ff6855d7cd5e6121a6f094537999c3bb77805a7243854dd10f8f"
+        },
+        "previews/expressions/claude-surprised.png": {
+          "bytes": 354725,
+          "sha256": "9867bc3eaca342aafc40efebee71cabc0d47d5e209fe5d20b779a96a696193b1"
+        },
+        "previews/expressions/claude-thinking.png": {
+          "bytes": 352117,
+          "sha256": "813650cddb9ed0b2cc26c58c9523ebbd85d177e4bdf7aaa418a2347a71b06af1"
+        },
+        "previews/expressions/claude-serious.png": {
+          "bytes": 352209,
+          "sha256": "fefd1e936fa026922f2b72c5d776d6d3494d47b92519ce6c05fa624f5a9f196d"
+        },
+        "previews/expressions/claude-excited.png": {
+          "bytes": 354475,
+          "sha256": "c4793234bef909cbaaa30976fed156a192f7ed903c8b97dd10e97ebba256795e"
+        },
+        "previews/expressions/claude-talking.png": {
+          "bytes": 353963,
+          "sha256": "f97a66a2569b085a7dd2b67b610c957b4761ad9f197ca8c773e0c927b9a658ae"
+        },
+        "previews/claude-expressions.png": {
+          "bytes": 1242970,
+          "sha256": "3b25170deab018ff9756a78d9fbb72697f2ec9d91bd9bb3dcd31a1b1e9ae43ab"
+        }
+      },
+      "built_at": "2026-12-13T00:18:00"
+    },
+    "human": {
+      "vertices": 34414,
+      "triangles": 67510,
+      "bounds_m": {
+        "width": 0.6,
+        "depth": 0.324,
+        "height": 1.732
+      },
+      "bones": [
+        "Root",
+        "Hips",
+        "Spine",
+        "Chest",
+        "Neck",
+        "Head",
+        "Shoulder.L",
+        "UpperArm.L",
+        "LowerArm.L",
+        "Hand.L",
+        "Index.L",
+        "Fingers.L",
+        "Thumb.L",
+        "Shoulder.R",
+        "UpperArm.R",
+        "LowerArm.R",
+        "Hand.R",
+        "Index.R",
+        "Fingers.R",
+        "Thumb.R",
+        "Thigh.L",
+        "Shin.L",
+        "Foot.L",
+        "Thigh.R",
+        "Shin.R",
+        "Foot.R"
+      ],
+      "shape_keys": [
+        "Smile",
+        "MouthOpen",
+        "MouthWide",
+        "MouthO",
+        "Frown",
+        "BrowsUp",
+        "BrowsDown",
+        "BrowsWorried",
+        "BrowLeftUp",
+        "Blink",
+        "LidsWide"
+      ],
+      "actions": {
+        "Idle": {
+          "frames": 90
+        },
+        "Talking": {
+          "frames": 60
+        },
+        "Listening": {
+          "frames": 90
+        },
+        "Pointing": {
+          "frames": 60
+        },
+        "Explaining": {
+          "frames": 60
+        },
+        "HandGestures": {
+          "frames": 60
+        },
+        "Nodding": {
+          "frames": 40
+        },
+        "FaceReaction": {
+          "frames": 45
+        }
+      },
+      "materials": [
+        "Human_Blazer",
+        "Human_Brows",
+        "Human_Buttons",
+        "Human_Catchlight",
+        "Human_Hair",
+        "Human_Iris",
+        "Human_Lapel",
+        "Human_Lashes",
+        "Human_Lip",
+        "Human_Mouth",
+        "Human_Pin",
+        "Human_Pupil",
+        "Human_Sclera",
+        "Human_Shoes",
+        "Human_Skin",
+        "Human_Sole",
+        "Human_Teeth",
+        "Human_Tongue",
+        "Human_Trousers",
+        "Human_Tshirt",
+        "Human_Watch",
+        "Human_WatchScreen"
+      ],
+      "files": {
+        "models/human.blend": {
+          "bytes": 1350251,
+          "sha256": "825287cca751edbf94b287d464ca9f5c86e2b4dc84673bdf525e01caffe6a527"
+        },
+        "models/human.glb": {
+          "bytes": 4402380,
+          "sha256": "9e19e0d1d27ea854a1b024e3e9d0e2423500c699dd93fb3784f4555e30bfc1e0"
+        },
+        "previews/human-hero.png": {
+          "bytes": 1295768,
+          "sha256": "7c973ce1ef01070dd44cd4e2d492dba0440b581bfc5ab4931da2b0eb972f4250"
+        },
+        "previews/expressions/human-neutral.png": {
+          "bytes": 368804,
+          "sha256": "36d47442ded05885decbb5352cb6575befecd378f5329f7196ca4f583b58a0a9"
+        },
+        "previews/expressions/human-happy.png": {
+          "bytes": 372116,
+          "sha256": "35c72c35ab68ab283ff0e95b98d3f265aac427f1dc96e616e72ca5a6084d83dc"
+        },
+        "previews/expressions/human-confused.png": {
+          "bytes": 369498,
+          "sha256": "03771f175f78ea91e1e856dc5d44f0d12c1418becd062609f2347ea575ca88fc"
+        },
+        "previews/expressions/human-frustrated.png": {
+          "bytes": 368513,
+          "sha256": "e527cd2c26d04dae1eb5bc8247205c55cd5a684478e4e2848eb7fd5bda22406b"
+        },
+        "previews/expressions/human-curious.png": {
+          "bytes": 369298,
+          "sha256": "e12a32200ff32aaf6f443c8467830dcb05b815274e3613449a4005df2c6762c7"
+        },
+        "previews/expressions/human-surprised.png": {
+          "bytes": 369012,
+          "sha256": "ffec4395542e40da72e09c1747612747d486bcd282b87ba53641930e8c9ce353"
+        },
+        "previews/expressions/human-thinking.png": {
+          "bytes": 368275,
+          "sha256": "077195f3d4e3a166eb98fbfb49f89b1934fb7c6f89eb2e27f62e081180e25e82"
+        },
+        "previews/expressions/human-laughing.png": {
+          "bytes": 371632,
+          "sha256": "dc262eb43fd0e667c5cc61dc180d5b82c19bd2cf8ece188c64fb908504e6dd74"
+        },
+        "previews/expressions/human-talking.png": {
+          "bytes": 370519,
+          "sha256": "5af6d3ac0c5de724cc26cbc7def30d4b163cfe5506e1da342fd9216c9760de1c"
+        },
+        "previews/human-expressions.png": {
+          "bytes": 1675339,
+          "sha256": "6f4a88108fe010a054a5aaf88f5a3028fda3bb37f79c05ad4f15b9d03c65e1da"
+        }
+      },
+      "built_at": "2026-12-13T00:18:49"
+    }
+  },
+  "version": 1,
+  "blender": "5.3.1",
+  "generator": "assets/characters/scripts/build_characters.py",
+  "fast_preview": false,
+  "duo": {
+    "files": {
+      "models/kishtara_duo.blend": {
+        "bytes": 1543167,
+        "sha256": "c50658d71c4284188291bb244846e2b82cd1de6ea09a97fa72c7948ac5bd9f2e"
+      },
+      "previews/duo-hero.png": {
+        "bytes": 1377373,
+        "sha256": "7158a10673c6c53da288e88ec490d0d295fedd847c449cf21ee71e45036856c7"
+      }
+    },
+    "built_at": "2026-12-13T00:19:21"
+  }
+}

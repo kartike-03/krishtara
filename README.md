@@ -243,3 +243,33 @@ A track without a licence and source, or whose file is missing, is never offered
 **Licence:** Remotion is free for individuals, for-profit companies with up to 3 employees, and non-profits. A larger company needs a paid Remotion company licence.
 
 **Tests:** `npm test` checks timing, captions, music, broken files, the full pipeline (with a scripted Brand Guardian, voice and renderer), the dashboard routes and approval. `KISHTARA_VIDEO_E2E=1 npm test` also runs a real Remotion render.
+
+## Character Studio (Blender, free and local)
+
+KISHTARA has two permanent 3D characters for its Reels: **Claude AI**, the orange block assistant with KISHTARA headphones, and **Human**, the young Indian entrepreneur in the burgundy blazer with the silver K pin. They are real rigged models, not pictures, so they look the same in every Reel.
+
+- **One definition file:** `assets/characters/characters.json` holds each character's colours, size, design rules, expressions and animations. Everything else is built from it.
+- **Built by script:** `assets/characters/scripts/` models, rigs and animates both characters in Blender. Nothing is hand-edited, so a rebuild gives the same characters.
+- **What a build makes:** `models/claude.blend`, `models/human.blend`, `models/kishtara_duo.blend` (both in the branded studio), `models/claude.glb` and `models/human.glb`, preview renders in `previews/`, and `manifest.json` with sizes, bones, expression controls, animations and a checksum for every file.
+- **References:** `assets/characters/references/` (the duo image the designs follow, plus crops of each character).
+- **Backups:** each rebuild first moves the old files to `assets/characters/backups/<time>/`. Git ignores that folder.
+
+### Use it
+
+1. Open **Character Studio** in the dashboard. Drag to rotate, scroll to zoom, and try every expression and animation, alone or together.
+2. Under **Make a Reel clip**, choose the shot (both, Claude only or Human only), each character's animation and expression, the length and the quality, then **Render clip**.
+3. Watch the progress, play the clip, and download the MP4 (1080 × 1920 at final quality). Clips are saved in `output/characters/clips/<id>/clip.mp4`.
+
+Clips cost nothing: Blender renders them on this computer, with no API and no Claude call. A preview takes about a minute; a final 4-second clip takes several minutes on an M-series Mac.
+
+### Rebuild the characters
+
+```sh
+brew install --cask blender           # once; or set KISHTARA_BLENDER to Blender's path
+npm run characters:build              # full quality, about 2–3 minutes
+npm run characters:build -- --fast    # quick previews while changing a design
+npm run characters:build -- human     # one character (claude | human | duo | all)
+npm run characters:textures           # only if the K emblem artwork changes
+```
+
+`KISHTARA_BLENDER_E2E=1 npm test` also renders a real clip through Blender.

@@ -95,6 +95,16 @@ progress { width: 100%; height: 10px; accent-color: var(--accent); }
 a.button { display: inline-block; border: 1px solid var(--line); background: var(--panel); border-radius: 6px; padding: 7px 14px; color: inherit; text-decoration: none; }
 @media (max-width: 900px) { .studio { grid-template-columns: 1fr; } }
 @media (max-width: 720px) { body { display: block; } aside { border-right: 0; border-bottom: 1px solid var(--line); } nav { flex-direction: row; flex-wrap: wrap; } main { padding: 20px 16px; } }
+.charviewer iframe { width: 100%; height: 560px; border: 0; border-radius: 10px; display: block; background: var(--burgundy, #3A0E0F); }
+.chargrid { display: grid; grid-template-columns: repeat(auto-fit, minmax(330px, 1fr)); gap: 12px; margin-bottom: 10px; }
+.chargrid .card { margin: 0; }
+.charcard .hero { width: 100%; aspect-ratio: 4 / 5; object-fit: cover; border-radius: 6px; display: block; background: #3A0E0F; }
+.exprs { display: grid; grid-template-columns: repeat(auto-fill, minmax(84px, 1fr)); gap: 6px; }
+.exprs figure { margin: 0; text-align: center; font-size: 12px; }
+.exprs img { width: 100%; border-radius: 5px; display: block; }
+.chips { display: flex; flex-wrap: wrap; gap: 4px; margin: 4px 0; }
+.chip { font-size: 12px; border: 1px solid var(--line); border-radius: 999px; padding: 2px 8px; }
+.clipplayer { width: 220px; aspect-ratio: 9 / 16; background: #000; border-radius: 6px; display: block; }
 </style>
 </head>
 <body>
@@ -228,7 +238,7 @@ function videoSection(item, set) {
   return out;
 }
 
-const VIEWS = { instagram: "Instagram", studio: "Visual Studio", growth: "Growth Intelligence", cmo: "CMO", tasks: "Tasks", approvals: "Approvals", campaigns: "Campaigns", brain: "Brand Brain", activity: "Activity" };
+const VIEWS = { instagram: "Instagram", studio: "Visual Studio", characters: "Character Studio", growth: "Growth Intelligence", cmo: "CMO", tasks: "Tasks", approvals: "Approvals", campaigns: "Campaigns", brain: "Brand Brain", activity: "Activity" };
 let meta, state, clientId, view = "instagram", projectId = null, lastDrawn = "";
 const studio = { item: null, set: null, slide: 0, video: null };
 const opened = new Set(), notes = {};
@@ -242,6 +252,7 @@ function details(id, summary, ...kids) {
 
 function drawNav() {
   if (view === "growth" && state && !state.growth) refresh(true).catch((e) => toast(e.message));
+  if (view === "characters" && state && !state.characters) refresh(true).catch((e) => toast(e.message));
   const waiting = state && state.approvals.filter((a) => a.status === "PENDING").length + state.instagram.items.filter((i) => i.status === "AWAITING_APPROVAL").length + state.studio.sets.filter((s) => s.status === "READY" && !s.orphaned).length + state.studio.videos.filter((v) => v.status === "READY" && !v.orphaned).length;
   $("nav").replaceChildren(...Object.entries(VIEWS).map(([id, name]) =>
     h("button", { onclick: () => { view = id; draw(true); }, "aria-current": view === id ? "page" : "false" }, name, id === "approvals" && waiting ? h("span", { className: "tag PENDING" }, waiting) : null)));
@@ -560,7 +571,60 @@ function manualSection() {
       h("form", { onsubmit: attempt(() => act(i, { action: "metrics", metrics: Object.fromEntries(Object.keys(METRICS).map((k) => [k, Number($(k + i.id).value)])) })) }, h("div", { className: "row" }, Object.entries(METRICS).map(([k, name]) => field(name, k + i.id, { type: "number", min: 0, required: true, value: i.metrics?.[k] ?? "", defaultValue: i.metrics?.[k] ?? "" })), h("button", { className: "primary" }, "Save results")))))];
 }
 
+const clipForm = { shot: "duo", seconds: "4", quality: "preview", claude: { animation: "Talking", expression: "Happy", talk: true }, human: { animation: "Listening", expression: "Curious", talk: false } };
+function charViewer() {
+  return h("div", { id: "charviewer", className: "charviewer" }, h("h1", null, "Character Studio"),
+    h("p", { className: "soft" }, "KISHTARA's two permanent Reel characters. Both are real rigged 3D models built in Blender from one definition file, so they look the same in every Reel. Drag to rotate, scroll to zoom, and try each expression and animation."),
+    h("iframe", { src: "/characters/viewer?c=claude", title: "3D preview of the KISHTARA characters", loading: "lazy" }));
+}
 const DRAW = {
+  characters() {
+    const lib = state.characters;
+    if (!lib) return [h("p", { className: "soft" }, "Loading the characters…")];
+    const out = [];
+    if (!lib.blender) out.push(h("p", { className: "error" }, "Blender was not found, so clips cannot be rendered and the models cannot be rebuilt. Install Blender (free, blender.org) or set KISHTARA_BLENDER to its path."));
+    out.push(h("h2", null, "Character library"), h("div", { className: "chargrid" }, lib.characters.map((c) => h("div", { className: "card charcard" },
+      h("img", { className: "hero", src: c.preview, alt: `${c.name} in the KISHTARA studio` }),
+      h("h3", null, c.name, " ", tag(c.status)),
+      h("p", null, c.description), h("p", { className: "soft" }, c.role),
+      c.problems.length ? h("ul", { className: "error" }, c.problems.map((p) => h("li", null, p))) : null,
+      c.stats && h("p", { className: "soft" }, `${c.stats.vertices.toLocaleString()} vertices · ${c.stats.bones} bones · ${c.stats.shape_keys} expression controls · ${c.stats.bounds_m.height} m tall · built ${when(c.stats.built_at)}`),
+      h("h4", null, "Expressions"), h("div", { className: "exprs" }, c.expressions.map((e) => h("figure", null, h("img", { src: e.preview, alt: `${c.name}: ${e.name}`, loading: "lazy" }), h("figcaption", null, e.name)))),
+      h("h4", null, "Animations"), h("div", { className: "chips" }, c.animations.map((a) => h("span", { className: "chip", title: a.description }, a.name + (a.loop ? "" : " (once)")))),
+      details("rules" + c.id, h("span", { className: "soft" }, "Design rules that keep this character consistent"), h("ul", null, c.design_rules.map((r) => h("li", null, r)))),
+      h("div", { className: "row" }, h("a", { href: c.glb, download: `${c.id}.glb` }, "Download GLB"), h("a", { href: c.blend }, "Download .blend"))))));
+    out.push(h("h2", null, "Together"), h("div", { className: "card row" }, h("img", { src: lib.duo.preview, alt: "Claude AI and Human together in the KISHTARA studio", style: "width:260px;border-radius:6px" }),
+      h("div", { className: "grow" }, h("p", null, lib.duo.staging), tag(lib.duo.status), h("p", { className: "soft" }, "Both characters share one studio file (kishtara_duo.blend), which the clip renderer uses."))));
+    const perf = (id) => {
+      const c = lib.characters.find((x) => x.id === id), f = clipForm[id];
+      const sel = (name, options, value, set) => h("label", null, name, h("select", { onchange: (e) => { set(e.target.value); } }, options.map((o) => h("option", { value: o, selected: o === value }, o))));
+      return h("fieldset", { className: "grow" }, h("legend", null, c.name),
+        sel("Animation", c.animations.map((a) => a.name), f.animation, (v) => { f.animation = v; const a = c.animations.find((x) => x.name === v); f.expression = a.expression; f.talk = a.talk; draw(true); }),
+        sel("Expression", c.expressions.map((e) => e.name), f.expression, (v) => (f.expression = v)),
+        h("label", null, h("input", { type: "checkbox", checked: f.talk, onchange: (e) => (f.talk = e.target.checked) }), " Talking mouth"));
+    };
+    const shots = { duo: "Both together", claude: "Claude AI only", human: "Human only" };
+    out.push(h("h2", null, "Make a Reel clip"), h("div", { className: "card" },
+      h("p", { className: "soft" }, "Renders the permanent characters with Blender on this computer, at 1080 × 1920 for Reels. Free: no API and no Claude call. A preview takes about a minute; a final 4-second clip takes several minutes."),
+      h("div", { className: "row" },
+        h("label", null, "Shot", h("select", { onchange: (e) => { clipForm.shot = e.target.value; draw(true); } }, Object.entries(shots).map(([v, n]) => h("option", { value: v, selected: v === clipForm.shot }, n)))),
+        h("label", null, "Seconds", h("select", { onchange: (e) => (clipForm.seconds = e.target.value) }, ["2", "3", "4", "6", "8", "10"].map((v) => h("option", { value: v, selected: v === clipForm.seconds }, v)))),
+        h("label", null, "Quality", h("select", { onchange: (e) => (clipForm.quality = e.target.value) }, [["preview", "Preview (540 × 960)"], ["final", "Final (1080 × 1920)"]].map(([v, n]) => h("option", { value: v, selected: v === clipForm.quality }, n))))),
+      h("div", { className: "row" }, clipForm.shot !== "human" && perf("claude"), clipForm.shot !== "claude" && perf("human")),
+      h("div", { className: "row" }, h("button", { className: "primary", disabled: !lib.blender, onclick: attempt(async () => {
+        const { id } = await api("characters/clips", "POST", { shot: clipForm.shot, seconds: Number(clipForm.seconds), quality: clipForm.quality, claude: clipForm.claude, human: clipForm.human });
+        toast("Rendering the clip. Follow it below."); await refresh(true); return id;
+      }) }, "Render clip"))));
+    out.push(lib.clips.length ? h("div", { className: "chargrid" }, lib.clips.map((k) => h("div", { className: "card" },
+      h("p", null, tag(k.status === "READY" ? "COMPLETED" : k.status === "FAILED" ? "FAILED" : "PENDING"), " ", `${shots[k.request.shot]} · ${k.request.seconds} s · ${k.request.quality}`),
+      h("p", { className: "soft" }, [k.request.shot !== "human" && `Claude: ${k.request.claude.animation}, ${k.request.claude.expression}`, k.request.shot !== "claude" && `Human: ${k.request.human.animation}, ${k.request.human.expression}`].filter(Boolean).join(" · ")),
+      k.status === "RENDERING" || k.status === "QUEUED" ? h("p", null, `${k.status === "QUEUED" ? "Waiting" : "Rendering"}: frame ${k.progress.done} of ${k.progress.total}`) : null,
+      k.status === "FAILED" ? h("p", { className: "error" }, k.error) : null,
+      k.status === "READY" ? [h("video", { className: "clipplayer", src: `/characters/clips/${k.id}.mp4`, controls: true, muted: true, loop: true, playsInline: true }),
+        h("p", null, h("a", { href: `/characters/clips/${k.id}.mp4?download` }, "Download MP4"), ` · ${k.width} × ${k.height}, ${k.seconds.toFixed(1)} s`)] : null,
+      h("p", { className: "soft" }, when(k.created_at))))) : h("p", { className: "soft" }, "No clips yet."));
+    return out;
+  },
   instagram() {
     const { weeks, items } = state.instagram;
     const busy = weeks.some((w) => projectOf(w.project_id).status === "RUNNING");
@@ -757,7 +821,11 @@ function draw(force) {
   // Anything typed but not sent survives the redraw.
   const typed = [...$("main").querySelectorAll("[id]")].filter((e) => (e.type === "checkbox" ? e.checked : "defaultValue" in e && e.value !== e.defaultValue)).map((e) => [e.id, e.value, e.checked]);
   const focused = document.activeElement?.id, caret = document.activeElement?.selectionStart;
-  $("main").replaceChildren(...DRAW[view]().flat(Infinity).filter(Boolean));
+  if (view === "characters") {
+    // The 3D preview stays mounted; only the library and clips below it are redrawn.
+    if (!$("charviewer") || $("charviewer").parentNode !== $("main")) $("main").replaceChildren(charViewer(), h("div", { id: "charbody" }));
+    $("charbody").replaceChildren(...DRAW.characters().flat(Infinity).filter(Boolean));
+  } else $("main").replaceChildren(...DRAW[view]().flat(Infinity).filter(Boolean));
   for (const [id, value, checked] of typed) if ($(id)) { $(id).value = value; if (checked) $(id).checked = true; }
   if (focused && $(focused) && $("main").contains($(focused))) { $(focused).focus(); if (caret != null) $(focused).setSelectionRange(caret, caret); }
 }
@@ -773,6 +841,7 @@ async function refresh(force) {
   if (!clientId) return;
   const asked = clientId, next = await api(`clients/${asked}`);
   if (view === "growth") next.growth = await api(`clients/${asked}/growth?${new URLSearchParams(growthQuery)}`);
+  if (view === "characters") next.characters = await api("characters");
   if (asked !== clientId) return;
   state = next;
   draw(force);
