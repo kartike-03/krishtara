@@ -87,6 +87,10 @@ label > * { font-weight: 400; margin-top: 4px; }
 .thumbs button[aria-current=true] { border-color: var(--accent); }
 .thumbs button.failed { border-color: var(--bad); }
 .thumbs img { width: 54px; height: auto; display: block; }
+.reelplayer { width: 100%; max-width: 380px; aspect-ratio: 9 / 16; background: #000; border-radius: 4px; display: block; }
+.scenes { list-style: none; padding: 0; display: flex; flex-wrap: wrap; gap: 6px; margin: 8px 0 0; }
+.scenes li { font-size: 12px; border: 1px solid var(--line); border-radius: 4px; padding: 2px 8px; }
+.scenes li.done { color: var(--accent); border-color: var(--accent); } .scenes li.now { font-weight: 600; color: var(--warn); border-color: var(--warn); }
 progress { width: 100%; height: 10px; accent-color: var(--accent); }
 a.button { display: inline-block; border: 1px solid var(--line); background: var(--panel); border-radius: 6px; padding: 7px 14px; color: inherit; text-decoration: none; }
 @media (max-width: 900px) { .studio { grid-template-columns: 1fr; } }
@@ -156,9 +160,77 @@ function markdown(text) {
   return out;
 }
 
+
+/** Reel video: options, progress per scene, player, downloads, checks, narration edits and the decision. */
+function videoSection(item, set) {
+  const videos = state.studio.videos.filter((v) => v.set_id === set.id);
+  const v = videos.find((x) => x.id === studio.video) ?? videos[0];
+  const busy = videos.some((x) => x.status === "GENERATING");
+  const setup = meta.video ?? { ffmpeg: false, voices: [], music: [] };
+  const framesOk = ["READY", "APPROVED"].includes(set.status) && !set.outdated;
+  const out = [h("h2", null, "Reel video"),
+    h("p", { className: "soft" }, "Turns these frames and the Reel script into a 1080 × 1920 MP4 with a local voiceover, captions synced to it and transitions. Free and on this computer: Remotion, FFmpeg and your computer's own voices. The Brand Guardian reviews every video (one Claude call) before it reaches the approval queue. Nothing is published.")];
+  if (!setup.ffmpeg) out.push(h("p", { className: "error" }, "FFmpeg was not found. Install it (on a Mac: brew install ffmpeg), then restart KISHTARA."));
+  if (!framesOk) out.push(h("p", { className: "soft" }, "Every frame must pass QA, and the script must be unchanged, before a video can be made."));
+  const range = (id, min, max, step, value) => h("input", { id, type: "range", min, max, step, value, defaultValue: value });
+  out.push(h("div", { className: "card" },
+    h("div", { className: "row" },
+      h("label", { className: "grow" }, h("input", { id: "vvoice", type: "checkbox", checked: true, defaultChecked: true, style: "width:auto" }), " Voiceover"),
+      h("label", { className: "grow" }, "Voice", h("select", { id: "vvoiceid" }, setup.voices.length ? setup.voices.map((x, k) => h("option", { value: x.id, selected: k === 0 }, x.label)) : h("option", { value: "" }, "No voices found"))),
+      h("label", { className: "grow" }, "Voice volume", range("vvol", 0, 2, 0.1, 1)),
+      h("label", { className: "grow" }, "Words a minute", h("input", { id: "vspeed", type: "number", min: 150, max: 230, value: 180, defaultValue: 180 }))),
+    h("div", { className: "row" },
+      h("label", { className: "grow" }, h("input", { id: "vcap", type: "checkbox", checked: true, defaultChecked: true, style: "width:auto" }), " Captions"),
+      h("label", { className: "grow" }, "Music", h("select", { id: "vmusic" }, h("option", { value: "" }, setup.music.length ? "No music" : "No licensed music added (see README)"), setup.music.map((m) => h("option", { value: m.file }, m.label)))),
+      h("label", { className: "grow" }, "Music volume", range("vmvol", 0, 1, 0.05, 0.15)),
+      h("button", { className: "primary", disabled: busy || !framesOk || !setup.ffmpeg, onclick: attempt(async () => {
+        const res = await api(`clients/${clientId}/videos/${set.id}`, "POST", {
+          voice: $("vvoice").checked, voice_id: $("vvoiceid").value || null, voice_volume: Number($("vvol").value), speed: Number($("vspeed").value),
+          captions: $("vcap").checked, music: $("vmusic").value || null, music_volume: Number($("vmvol").value) });
+        studio.video = res.id; await refresh(true);
+      }) }, videos.length ? "Make a new video" : "Make video"))));
+  if (!v) return out;
+  const base = `/reel/${clientId}/${v.id}/`;
+  const version = v.dir.split("/").at(-1).slice(1);
+  out.push(h("h3", null, `Video ${version} `, tag(v.status), v.seconds ? h("span", { className: "soft" }, ` · ${v.seconds.toFixed(1)} s · revision ${v.revision}`) : null),
+    videos.length > 1 && h("p", null, h("select", { "aria-label": "Video version", onchange: (e) => { studio.video = e.target.value; draw(true); } },
+      videos.map((x) => h("option", { value: x.id, selected: x.id === v.id }, `Video ${x.dir.split("/").at(-1).slice(1)}: ${label(x.status)}, ${when(x.created_at)}`)))),
+    v.outdated && !v.orphaned && h("p", { className: "error" }, "The script or frames changed after this video was made. Make a new video before approving."),
+    v.progress && h("div", { className: "card", role: "status" }, h("p", null, v.progress.step), h("progress", { value: v.progress.done, max: v.progress.total || 1 }),
+      h("ul", { className: "scenes" }, v.scenes.map((sc) => h("li", { className: v.progress.scene === sc.n ? "now" : v.progress.scene && sc.n < v.progress.scene ? "done" : "" }, `Scene ${sc.n}`)))),
+    v.error && h("p", { className: "error" }, v.error),
+    v.note && h("p", null, h("strong", null, "Rejected because: "), v.note),
+    v.review && h("div", { className: v.review.verdict === "pass" ? "card" : "card error" }, h("strong", null, `Brand Guardian: ${v.review.verdict === "pass" ? "passed" : "needs changes"}`), v.review.findings && markdown(v.review.findings)),
+    v.notes.length > 0 && h("ul", { className: "soft" }, v.notes.map((n) => h("li", null, n))));
+  const hasFile = v.status !== "GENERATING" && v.seconds && v.qa.some((c) => c.name === "MP4 file exists" && c.ok);
+  if (hasFile) out.push(h("div", { className: "studio" },
+    h("div", null, h("video", { className: "reelplayer", controls: true, preload: "metadata", src: `${base}reel.mp4?r=${v.revision}`, poster: `${base}poster.jpg?r=${v.revision}` }),
+      h("p", { className: "row" }, h("a", { className: "button", href: `${base}reel.mp4?download=1` }, "Download MP4"), h("a", { className: "button", href: `${base}captions.srt?download=1` }, "Captions (SRT)"), h("a", { className: "button", href: `${base}reel.zip` }, `Everything (ZIP)${v.status === "APPROVED" ? "" : ", not approved yet"}`))),
+    h("div", null, h("h3", null, "Automatic checks"), table(["Check", "Result", "Detail"], v.qa.map((c) => [c.name, c.ok ? "Passed" : "FAILED", c.detail])))));
+  out.push(h("h3", null, "Scenes and narration"), h("p", { className: "soft" }, "Editing a scene's narration changes this video only: the scene is re-recorded, the MP4 is made again and the Brand Guardian checks it again. The approved script stays as it is. To change on-screen text, edit the frame above, then make a new video."),
+    v.scenes.map((sc) => details(`vs${v.id}-${sc.n}`, h("span", null, h("strong", null, `Scene ${sc.n}`), h("span", { className: "soft" }, ` · ${sc.seconds ? sc.seconds.toFixed(1) + " s" : `${sc.planned_seconds} s planned`}${sc.transition ? ` · then ${sc.transition}` : ""}${sc.edited ? " · narration edited" : ""}`), h("br"), sc.on_screen_text.split("\n")[0]),
+      h("p", null, h("strong", null, "On screen: "), sc.on_screen_text),
+      h("label", null, "Narration", h("textarea", { id: `vo${v.id}-${sc.n}`, rows: 3, value: sc.voiceover, defaultValue: sc.voiceover })),
+      h("button", { disabled: v.status === "GENERATING" || v.status === "APPROVED", onclick: attempt(async () => {
+        await api(`clients/${clientId}/reel-videos/${v.id}`, "POST", { action: "regenerate_scene", scene: sc.n, voiceover: $(`vo${v.id}-${sc.n}`).value });
+        await refresh(true);
+      }) }, "Regenerate this scene"))));
+  if (["READY", "NEEDS_ATTENTION", "APPROVED"].includes(v.status)) {
+    const post = (body) => api(`clients/${clientId}/reel-videos/${v.id}`, "POST", body).then(() => refresh(true));
+    out.push(h("div", { className: "card" }, h("h3", null, "Your decision on the video"),
+      h("p", { className: "soft" }, "Approving marks the MP4 as ready to post by hand. Nothing is published."),
+      h("label", null, "What should change, if you reject it", h("input", { id: "vidrej" + v.id })),
+      h("div", { className: "row" },
+        v.status !== "APPROVED" && h("button", { className: "primary", disabled: v.status !== "READY" || v.outdated, onclick: attempt(() => post({ action: "approve" })) }, "Approve video"),
+        h("button", { onclick: attempt(() => post({ action: "reject", note: $("vidrej" + v.id).value })) }, "Reject video"))));
+  }
+  if (v.history.length) out.push(details("vhist" + v.id, h("span", { className: "soft" }, "History of this video"), table(["Time", "Who", "What"], [...v.history].reverse().map((e) => [when(e.at), e.actor, label(e.event.replace("video.", "")) + (e.scene ? ` (scene ${e.scene})` : "") + (e.note ? `: ${e.note}` : "")]))));
+  return out;
+}
+
 const VIEWS = { instagram: "Instagram", studio: "Visual Studio", growth: "Growth Intelligence", cmo: "CMO", tasks: "Tasks", approvals: "Approvals", campaigns: "Campaigns", brain: "Brand Brain", activity: "Activity" };
 let meta, state, clientId, view = "instagram", projectId = null, lastDrawn = "";
-const studio = { item: null, set: null, slide: 0 };
+const studio = { item: null, set: null, slide: 0, video: null };
 const opened = new Set(), notes = {};
 const label = (s) => s.toLowerCase().replaceAll("_", " ").replace(/^./, (c) => c.toUpperCase());
 const tag = (s) => h("span", { className: "tag " + s }, label(s));
@@ -170,7 +242,7 @@ function details(id, summary, ...kids) {
 
 function drawNav() {
   if (view === "growth" && state && !state.growth) refresh(true).catch((e) => toast(e.message));
-  const waiting = state && state.approvals.filter((a) => a.status === "PENDING").length + state.instagram.items.filter((i) => i.status === "AWAITING_APPROVAL").length + state.studio.sets.filter((s) => s.status === "READY").length;
+  const waiting = state && state.approvals.filter((a) => a.status === "PENDING").length + state.instagram.items.filter((i) => i.status === "AWAITING_APPROVAL").length + state.studio.sets.filter((s) => s.status === "READY" && !s.orphaned).length + state.studio.videos.filter((v) => v.status === "READY" && !v.orphaned).length;
   $("nav").replaceChildren(...Object.entries(VIEWS).map(([id, name]) =>
     h("button", { onclick: () => { view = id; draw(true); }, "aria-current": view === id ? "page" : "false" }, name, id === "approvals" && waiting ? h("span", { className: "tag PENDING" }, waiting) : null)));
 }
@@ -503,6 +575,7 @@ const DRAW = {
         const unfinished = !mine.length || mine.some((i) => ["PLANNED", "DRAFTED", "NEEDS_REVISION", "REJECTED"].includes(i.status));
         return [h("h2", null, `Week from ${prettyDay(w.start)}`), workStatus(project),
           project.status !== "RUNNING" && unfinished && h("p", null, h("button", { className: "primary", disabled: busy, onclick: run(w.start) }, "Continue this week")),
+          project.status !== "RUNNING" && mine.some((i) => i.kind === "REEL" && ["AWAITING_APPROVAL", "APPROVED"].includes(i.status)) && h("p", { className: "soft" }, h("button", { onclick: attempt(async () => { await api(`clients/${clientId}/week-videos`, "POST", { start: w.start }); toast("Making Reel videos one at a time. Follow each one in the Visual Studio."); await refresh(true); }) }, "Make videos for this week's Reels"), " Frames (no Claude call) and an MP4 for each Reel; one Brand Guardian call per video."),
           w.strategy && details("strategy" + w.start, h("strong", null, "Strategy"), markdown(w.strategy)), mine.map(contentCard),
           project.status !== "RUNNING" && !mine.some((i) => ["APPROVED", "PUBLISHED"].includes(i.status)) && details("discard" + w.start, h("span", { className: "soft" }, "Discard this week and plan it again"),
             h("div", { className: "row" }, field("What was wrong? The next plan will avoid it", "why" + w.start, {}), h("button", { onclick: attempt(async () => { await api(`clients/${clientId}/discarded-weeks`, "POST", { start: w.start, reason: $("why" + w.start).value }); $("why" + w.start).value = ""; await refresh(true); }) }, "Discard week")))];
@@ -590,6 +663,7 @@ const DRAW = {
             h("div", { className: "row" },
               set.status !== "APPROVED" && h("button", { className: "primary", disabled: set.status !== "READY" || set.outdated, onclick: attempt(() => post({ action: "approve" })) }, "Approve visuals"),
               h("button", { onclick: attempt(() => post({ action: "reject", note: $("vrej" + set.id).value })) }, "Reject"))))),
+      reel && videoSection(item, set),
       reel && [h("h2", null, "Storyboard"), table(["Frame", "Seconds", "On screen", "Voiceover", "Visual instructions"], set.slides.map((x) => x.scene ? [`Scene ${x.n - 1}`, x.scene.seconds, x.scene.on_screen_text, x.scene.voiceover, x.scene.visual] : ["Cover", null, x.spec.headline, "", "Reel cover, 1080 × 1920"]))],
       set.history.length > 0 && details("hist" + set.id, h("span", { className: "soft" }, "History of this version"), table(["Time", "Who", "What"], [...set.history].reverse().map((e) => [when(e.at), e.actor, label(e.event.replace("visuals.", "")) + (e.slide ? ` (slide ${e.slide})` : "") + (e.note ? `: ${e.note}` : "")]))));
     return out;
@@ -635,10 +709,15 @@ const DRAW = {
   approvals: () => [h("h1", null, "Approvals"),
     h("p", { className: "soft" }, "No publishing, ad or email accounts are connected. Approving marks the work as ready to use, and nothing is sent or published."),
     state.instagram.items.filter((i) => i.status === "AWAITING_APPROVAL").map(contentCard),
-    state.studio.sets.filter((s) => s.status === "READY").map((s) => {
+    state.studio.sets.filter((s) => s.status === "READY" && !s.orphaned).map((s) => {
       const item = state.instagram.items.find((i) => i.id === s.item_id);
       return h("div", { className: "card" }, h("strong", null, "Visuals ready for approval"), " ", tag(s.status), h("br"), item ? `${prettyDay(item.date)}: ${item.plan.topic}` : s.item_id,
         h("div", { className: "row" }, h("button", { className: "primary", onclick: () => { studio.item = s.item_id; studio.set = s.id; studio.slide = 0; view = "studio"; draw(true); } }, "Review in the Visual Studio")));
+    }),
+    state.studio.videos.filter((v) => v.status === "READY" && !v.orphaned).map((v) => {
+      const item = state.instagram.items.find((i) => i.id === v.item_id);
+      return h("div", { className: "card" }, h("strong", null, "Reel video ready for approval"), " ", tag(v.status), h("span", { className: "soft" }, ` · ${v.seconds?.toFixed(1)} s`), h("br"), item ? `${prettyDay(item.date)}: ${item.plan.topic}` : v.item_id,
+        h("div", { className: "row" }, h("button", { className: "primary", onclick: () => { studio.item = v.item_id; studio.set = v.set_id; studio.video = v.id; studio.slide = 0; view = "studio"; draw(true); } }, "Watch and decide in the Visual Studio")));
     }),
     state.approvals.length ? state.approvals.map((a) => {
       const t = state.tasks.find((t) => t.id === a.task_id);
@@ -649,7 +728,7 @@ const DRAW = {
       const decide = (decision) => attempt(async () => { await api(`clients/${clientId}/approvals/${a.id}`, "POST", { decision, note: notes[a.id] ?? "" }); await refresh(true); });
       return h("div", { className: "card" }, head, h("p", { className: "soft" }, `Prepared by ${meta.agents[t.agent]}`), taskResult(t),
         h("div", { className: "row" }, h("div", { className: "grow" }, note), h("button", { className: "primary", onclick: decide("APPROVED") }, "Approve"), h("button", { onclick: decide("REJECTED") }, "Reject")));
-    }) : !state.instagram.items.some((i) => i.status === "AWAITING_APPROVAL") && !state.studio.sets.some((s) => s.status === "READY") && h("p", { className: "soft" }, "Nothing is waiting for you.")],
+    }) : !state.instagram.items.some((i) => i.status === "AWAITING_APPROVAL") && !state.studio.sets.some((s) => s.status === "READY" && !s.orphaned) && !state.studio.videos.some((v) => v.status === "READY" && !v.orphaned) && h("p", { className: "soft" }, "Nothing is waiting for you.")],
   campaigns: () => [h("h1", null, "Campaigns"), state.campaigns.length ? [...state.campaigns].reverse().map((c) =>
     details(c.id, h("strong", null, c.brief.name), h("div", { className: "scroll" }, h("table", null, Object.entries(c.brief).map(([k, v]) => h("tr", null, h("th", null, label(k)), h("td", null, Array.isArray(v) ? v.join("; ") : v)))))))
     : h("p", { className: "soft" }, "Campaign briefs appear here once the CMO plans one.")],

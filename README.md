@@ -215,3 +215,31 @@ Your data is stored in `data/`, which git ignores. Back up that folder if you wa
 npm test            # uses a scripted model, so it does not touch your plan
 npm run typecheck
 ```
+
+## Reel videos (Remotion + FFmpeg, free and local)
+
+The Visual Studio turns a Reel whose frames passed QA into a finished, playable **1080 × 1920 MP4** (30 fps, H.264, AAC), 30–45 seconds long. Nothing is published: you approve the video and post it by hand.
+
+**How it is made**
+1. **Frames → layers.** Each scene's Visual Studio frame is measured in Chrome and cut into layers: headline lines, text blocks, list items, icons, plus a still logo bar and a background plate. Every pixel comes from the frame that passed brand QA; the logo is never scaled or recoloured.
+2. **Voiceover.** Each scene's narration is spoken by a free local voice: macOS `say` (Daniel, British English, by default; change it with `KISHTARA_TTS_VOICE`), or `espeak-ng` on Linux. No API, no account.
+3. **Timeline.** Scenes keep the script's timing, grow if the voice needs longer, and the Reel is fitted to 30–45 seconds. If the voice is still too long, it is spoken faster, up to 220 words a minute; past that, the video is refused with the scenes to shorten.
+4. **Render.** Remotion animates the layers (lines rise, items appear in order, the background drifts for parallax) with slide, fade and wipe transitions, and burns in captions that light up word by word with the narration.
+5. **Audio.** FFmpeg places each scene's voice at its start, adds optional licensed music that dips under the voice, and normalises loudness.
+6. **Checks.** Size, codec, frame rate, length, audio track, a full decode, audio level, captions, narration pace, and a frame from every scene on the brand background. Then the **Brand Guardian** reviews it (one Claude Code call). Only then does the video enter the approval queue.
+
+**Using it:** Visual Studio → pick a Reel → make its frames → **Make video**. Options: voice on or off, voice, voice volume, words a minute, captions, music and its volume. You can edit one scene's narration and regenerate just that scene; the approved script itself is not changed. Downloads: MP4, captions (SRT), or a ZIP with the MP4, cover, captions, caption text and script. On the Instagram tab, **Make videos for this week's Reels** does every Reel of the week, one at a time. After a week is planned and written, this runs automatically; set `KISHTARA_AUTO_REELS=0` in `.env` to turn that off.
+
+**Files:** `output/instagram/<date>/reel-<item>/v<n>/video/v<k>/` holds `reel.mp4`, `cover.png`, `poster.jpg`, `captions.srt`, `timeline.json` and `video.json`. Earlier MP4s of a video are kept in `history/`.
+
+**Music:** none is included. To add a track, put the file in `brand/music/` and list it in `brand/music/music.json`:
+```json
+[{ "file": "calm.mp3", "title": "Calm", "artist": "Name", "license": "CC0 1.0", "source": "https://where-you-got-it", "attribution": "" }]
+```
+A track without a licence and source, or whose file is missing, is never offered.
+
+**Needs:** Google Chrome, FFmpeg (`brew install ffmpeg`) and a local voice. The first video downloads Remotion's own headless browser once (about 100 MB, free).
+
+**Licence:** Remotion is free for individuals, for-profit companies with up to 3 employees, and non-profits. A larger company needs a paid Remotion company licence.
+
+**Tests:** `npm test` checks timing, captions, music, broken files, the full pipeline (with a scripted Brand Guardian, voice and renderer), the dashboard routes and approval. `KISHTARA_VIDEO_E2E=1 npm test` also runs a real Remotion render.

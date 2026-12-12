@@ -75,7 +75,8 @@ const sourceText = (item: ContentItem) => JSON.stringify([item.draft, item.plan.
 
 /** Only one render job at a time, so Chrome never runs twice and the computer stays responsive. */
 let queue: Promise<unknown> = Promise.resolve();
-function serial<T>(job: () => Promise<T>): Promise<T> {
+/** Reel videos share this queue, so Chrome and the video renderer never compete. */
+export function serial<T>(job: () => Promise<T>): Promise<T> {
   const next = queue.then(job, job);
   queue = next.catch(() => {});
   return next;
@@ -432,6 +433,7 @@ export function exportZip(root: string, store: ClientStore, setId: string): { na
 /** What the dashboard shows. `outdated` means the draft changed after the set was made. */
 export function studioState(store: ClientStore) {
   const hashes = new Map(store.listContent().map((i) => [i.id, i.draft ? draftHash(i.draft) : null]));
-  return store.listVisualSets().map((s) => ({ ...s, outdated: hashes.has(s.item_id) && hashes.get(s.item_id) !== s.draft_hash }));
+  // A set whose post was discarded with its week is outdated too: it no longer has anything to illustrate.
+  return store.listVisualSets().map((s) => ({ ...s, orphaned: !hashes.has(s.item_id), outdated: !hashes.has(s.item_id) || hashes.get(s.item_id) !== s.draft_hash }));
 }
 export const rendererReady = () => !!findChrome();

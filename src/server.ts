@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, readFileSync } from "node:fs";
+import { createReadStream, existsSync, mkdirSync, readFileSync, statSync } from "node:fs";
 import { createServer, type IncomingMessage } from "node:http";
 import { createServer as createHttpsServer } from "node:https";
 import { igConfig } from "./instagram-api.ts";
@@ -18,6 +18,7 @@ import { createApiLlm, type Llm } from "./llm.ts";
 import { Conflict, NotFound, Store } from "./store.ts";
 import { draftPreview, palette, templateGallery } from "./visual.ts";
 import type { Renderer } from "./render.ts";
+import { decideVideo, exportVideoZip, makeWeekReels, regenerateScene, runVideo, SceneEdit, startVideo, VideoOptions, videoFile, videoReady, videoState, type VideoDeps } from "./reel-video.ts";
 import { decideVisuals, editSlide, exportZip, regenerateSlide, rendererReady, runVisuals, setFile, SlideEdit, startVisuals, studioState, type StudioDeps } from "./studio.ts";
 
 /** The only files served from brand/. */
@@ -37,6 +38,11 @@ class BadRequest extends Error {
 const NewClient = z.object({ name: z.string().trim().min(1).max(200) });
 const UserMessage = z.object({ message: z.string().trim().min(1).max(50_000) });
 const WeekStart = z.object({ start: z.iso.date() });
+const VideoAction = z.discriminatedUnion("action", [
+  z.object({ action: z.literal("approve") }),
+  z.object({ action: z.literal("reject"), note: z.string().trim().max(2_000).default("") }),
+  z.object({ action: z.literal("regenerate_scene"), scene: z.number().int().min(1).max(30), voiceover: SceneEdit.shape.voiceover.optional() }),
+]);
 const DiscardWeek = WeekStart.extend({ reason: z.string().trim().min(1, "Say what was wrong, so the next plan avoids it").max(5_000) });
 const Followers = z.object({ date: z.iso.date(), count: z.number().int().min(0).max(1_000_000_000) });
 const VisualRequest = z.object({ format: z.enum(["portrait", "square"]).default("portrait"), planner: z.enum(["agent", "quick"]).default("agent") });
@@ -100,6 +106,10 @@ export interface AppOptions {
   instagram?: IgDeps;
   /** Where the OAuth callback page sends the browser back to. */
   dashboardPort?: number;
+  /** Replaces parts of the Reel video engine, for tests. */
+  video?: Partial<Pick<VideoDeps, "renderSilent" | "speak" | "voices" | "musicDir">>;
+  /** Make Reel videos automatically once a week's drafts reach the approval queue. */
+  autoReels?: boolean;
 }
 
 /** Reads one cookie. Only the OAuth nonce is ever set. */
@@ -109,6 +119,7 @@ export function createApp(store: Store, llm: Llm, engine: EngineStatus = async (
   const page = () => readFileSync(new URL("../public/index.html", import.meta.url));
   const ig: IgDeps = options.instagram ?? { config: null, key: null, dir: fileURLToPath(new URL("../data/instagram/", import.meta.url)) };
   const studio: StudioDeps = { llm, root: options.outputDir ?? fileURLToPath(new URL("../output/", import.meta.url)), ...(options.openRenderer ? { open: options.openRenderer } : {}) };
+  const video: VideoDeps = { ...studio, ...options.video };
 
   /** /output/:client/:set/:file serves one generated slide, its preview, metadata or the ZIP. */
   function output(path: string): { type: string; data: Buffer; download?: string } {
@@ -145,7 +156,7 @@ export function createApp(store: Store, llm: Llm, engine: EngineStatus = async (
     const at = `${req.method} ${root}${clientId ? "/:id" : ""}${section ? `/${section}` : ""}${itemId ? "/:item" : ""}`;
 
     if (at === "GET meta") {
-      return { engine: await engine(), checklist: CHECKLIST, fields: BRAND_BRAIN_FIELDS, agents: Object.fromEntries(Object.entries(AGENTS).map(([id, a]) => [id, a.name])) };
+      return { engine: await engine(), video: await videoReady(), checklist: CHECKLIST, fields: BRAND_BRAIN_FIELDS, agents: Object.fromEntries(Object.entries(AGENTS).map(([id, a]) => [id, a.name])) };
     }
     if (at === "GET clients") return store.listClients();
     if (at === "POST clients") return { id: store.createClient((await body(req, NewClient)).name).id };
@@ -168,7 +179,7 @@ export function createApp(store: Store, llm: Llm, engine: EngineStatus = async (
           approvals: client.listApprovals(),
           audit: client.auditLog(),
           instagram: instagramState(client),
-          studio: { sets: studioState(client), renderer: rendererReady() },
+          studio: { sets: studioState(client), renderer: rendererReady(), videos: videoState(client) },
           connection: connectionView(ig, client),
         };
       case "PUT clients/:id/brain":
@@ -201,6 +212,23 @@ export function createApp(store: Store, llm: Llm, engine: EngineStatus = async (
           const { action: _, slide: n, ...edit } = input;
           await editSlide(studio, client, itemId!, n, edit);
         }
+        return { ok: true };
+      }
+      case "POST clients/:id/videos/:item": {
+        const id = startVideo(client, itemId!, await body(req, VideoOptions.partial()));
+        void runVideo(video, client, id); // records its own failures; the dashboard polls for progress
+        return { id };
+      }
+      case "POST clients/:id/reel-videos/:item": {
+        const input = await body(req, VideoAction);
+        if (input.action === "approve" || input.action === "reject") decideVideo(video.root, client, itemId!, input.action, input.action === "reject" ? input.note : "");
+        else void regenerateScene(video, client, itemId!, input.scene, input.voiceover ? { voiceover: input.voiceover } : {});
+        return { ok: true };
+      }
+      case "POST clients/:id/week-videos": {
+        const { start } = await body(req, WeekStart);
+        if (!client.week(start)) throw new NotFound("Week not found");
+        void makeWeekReels(video, client, start).catch(() => {});
         return { ok: true };
       }
       case "GET clients/:id/growth":
@@ -250,7 +278,8 @@ export function createApp(store: Store, llm: Llm, engine: EngineStatus = async (
       case "POST clients/:id/weeks": {
         const { start } = await body(req, WeekStart);
         startWeek(client, start);
-        void runWeek(llm, client, start);
+        // Records its own failures. With auto Reels on, each Reel then gets frames and a video, queued one at a time.
+        void runWeek(llm, client, start).then(() => options.autoReels ? makeWeekReels(video, client, start) : undefined).catch(() => {});
         return { ok: true };
       }
       case "POST clients/:id/discarded-weeks": {
@@ -319,6 +348,34 @@ export function createApp(store: Store, llm: Llm, engine: EngineStatus = async (
         });
         return res.end(file.data);
       }
+      if (req.method === "GET" && path.startsWith("/reel/")) {
+        // /reel/:client/:video/:file — the MP4 with byte ranges, so the player can seek.
+        const [, , clientId = "", videoId = "", name = "", ...rest] = path.split("/");
+        if (rest.length) throw new NotFound("Not found");
+        const client = store.client(clientId);
+        const v = client.reelVideo(videoId);
+        const download = new URL(req.url ?? "/", "http://localhost").searchParams.has("download");
+        if (name === "reel.zip") {
+          const { name: file, data } = exportVideoZip(video.root, client, v.id);
+          res.writeHead(200, { "content-type": "application/zip", "content-disposition": `attachment; filename="${file}"`, "x-content-type-options": "nosniff" });
+          return res.end(data);
+        }
+        const file = videoFile(video.root, v, name);
+        if (!file) throw new NotFound("Not found");
+        const size = statSync(file.path).size;
+        const range = req.headers.range?.match(/^bytes=(\d*)-(\d*)$/);
+        const head = { "content-type": file.type, "accept-ranges": "bytes", "cache-control": "no-cache", "x-content-type-options": "nosniff",
+          ...(download ? { "content-disposition": `attachment; filename="kishtara-${v.dir.split(/[\\/]/)[1] ?? "reel"}-${name}"` } : {}) };
+        if (range && (range[1] || range[2])) {
+          const startAt = range[1] ? Number(range[1]) : Math.max(0, size - Number(range[2]));
+          const end = range[1] && range[2] ? Math.min(size - 1, Number(range[2])) : size - 1;
+          if (startAt >= size || startAt > end) { res.writeHead(416, { "content-range": `bytes */${size}` }); return res.end(); }
+          res.writeHead(206, { ...head, "content-range": `bytes ${startAt}-${end}/${size}`, "content-length": end - startAt + 1 });
+          return createReadStream(file.path, { start: startAt, end }).pipe(res);
+        }
+        res.writeHead(200, { ...head, "content-length": size });
+        return createReadStream(file.path).pipe(res);
+      }
       if (req.method === "GET" && path === "/auth/instagram/callback") return callback(req, res);
       if (req.method === "GET" && path.startsWith("/ig-media/")) {
         const [, , clientId = "", name = ""] = path.split("/");
@@ -369,7 +426,7 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
   // Windsor.ai is the primary Instagram source; Meta's own API is only used when Windsor.ai is not set up.
   const windsor = windsorConfig();
   const instagram: IgDeps = { windsor, config, missing, key: tokenKey(), dir: `${dataDir}instagram/` };
-  const handler = createApp(store, api ? createApiLlm() : claudeCodeLlm, engine, { instagram, dashboardPort: port });
+  const handler = createApp(store, api ? createApiLlm() : claudeCodeLlm, engine, { instagram, dashboardPort: port, autoReels: process.env.KISHTARA_AUTO_REELS !== "0" });
   handler.listen(port, "127.0.0.1", () => {
     store.recoverInterrupted(); // after the port is ours, so a second copy cannot disturb a running one
     console.log(`KISHTARA Marketing OS: http://localhost:${port}`);

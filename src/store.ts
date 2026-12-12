@@ -2,6 +2,7 @@ import { DatabaseSync } from "node:sqlite";
 import { randomUUID } from "node:crypto";
 import type { AgentId } from "./agents.ts";
 import type { VisualSet } from "./studio.ts";
+import type { ReelVideo } from "./reel-video.ts";
 import { InstagramStore, migrate, type Provider } from "./ig-store.ts";
 import type { BrandBrain, CampaignBrief, Draft, ExternalAction, Metrics, PlanItem, SpecialistResult, TaskStatus } from "./domain.ts";
 
@@ -49,6 +50,10 @@ CREATE TABLE IF NOT EXISTS visual_sets (
   slides TEXT NOT NULL DEFAULT '[]', progress TEXT, error TEXT, note TEXT, history TEXT NOT NULL DEFAULT '[]',
   created_at TEXT NOT NULL, decided_at TEXT);
 CREATE INDEX IF NOT EXISTS visual_sets_item ON visual_sets (client_id, item_id);
+CREATE TABLE IF NOT EXISTS reel_videos (
+  id TEXT PRIMARY KEY, client_id TEXT NOT NULL, item_id TEXT NOT NULL, set_id TEXT NOT NULL REFERENCES visual_sets(id),
+  status TEXT NOT NULL, data TEXT NOT NULL, created_at TEXT NOT NULL);
+CREATE INDEX IF NOT EXISTS reel_videos_set ON reel_videos (client_id, set_id);
 CREATE TRIGGER IF NOT EXISTS audit_no_update BEFORE UPDATE ON audit BEGIN SELECT RAISE(ABORT, 'audit log is append-only'); END;
 CREATE TRIGGER IF NOT EXISTS audit_no_delete BEFORE DELETE ON audit BEGIN SELECT RAISE(ABORT, 'audit log is append-only'); END;
 `;
@@ -141,6 +146,10 @@ export class Store {
     }
     this.db.prepare("UPDATE projects SET status='FAILED', error=? WHERE status='RUNNING'").run(message);
     this.db.prepare("UPDATE visual_sets SET status='FAILED', error=?, progress=NULL WHERE status='GENERATING'").run(message);
+    for (const row of this.db.prepare("SELECT id, data FROM reel_videos WHERE status='GENERATING'").all() as Row[]) {
+      const data = { ...JSON.parse(row.data), progress: null, error: "The app stopped while this video was being made. Regenerate it." };
+      this.db.prepare("UPDATE reel_videos SET status='FAILED', data=? WHERE id=?").run(JSON.stringify(data), row.id);
+    }
     this.db.prepare("UPDATE instagram_sync_runs SET status='FAILED', finished_at=?, error='The app stopped during this sync.' WHERE status='RUNNING'").run(t);
   }
 
@@ -404,6 +413,36 @@ export class ClientStore {
   listVisualSets(itemId?: string): VisualSet[] {
     const rows = this.db.prepare("SELECT * FROM visual_sets WHERE client_id=? AND (? IS NULL OR item_id=?) ORDER BY created_at DESC, rowid DESC").all(this.id, itemId ?? null, itemId ?? null) as Row[];
     return rows.map((r) => this.toVisualSet(r));
+  }
+  createReelVideo(v: Pick<ReelVideo, "item_id" | "set_id" | "dir" | "options" | "scenes" | "draft_hash" | "frames_key">) {
+    const id = newId("vid");
+    const data: Omit<ReelVideo, "id" | "item_id" | "set_id" | "status" | "created_at"> = {
+      dir: v.dir, options: v.options, voice: null, scenes: v.scenes, seconds: null, revision: 1, qa: [], review: null, notes: [],
+      progress: { step: "Waiting for the renderer", done: 0, total: 1, scene: null }, error: null, note: null,
+      draft_hash: v.draft_hash, frames_key: v.frames_key, history: [], decided_at: null,
+    };
+    this.db.prepare("INSERT INTO reel_videos (id, client_id, item_id, set_id, status, data, created_at) VALUES (?,?,?,?,'GENERATING',?,?)").run(id, this.id, v.item_id, v.set_id, JSON.stringify(data), now());
+    this.audit("user", "video.requested", { video_id: id, item_id: v.item_id, set_id: v.set_id, options: v.options });
+    return id;
+  }
+  private toReelVideo(r: Row): ReelVideo {
+    return { ...JSON.parse(r.data), id: r.id, item_id: r.item_id, set_id: r.set_id, status: r.status, created_at: r.created_at } as ReelVideo;
+  }
+  reelVideo(id: string): ReelVideo {
+    const row = this.db.prepare("SELECT * FROM reel_videos WHERE id=? AND client_id=?").get(id, this.id) as Row | undefined;
+    if (!row) throw new NotFound("Video not found");
+    return this.toReelVideo(row);
+  }
+  listReelVideos(setId?: string): ReelVideo[] {
+    const rows = this.db.prepare("SELECT * FROM reel_videos WHERE client_id=? AND (? IS NULL OR set_id=?) ORDER BY created_at DESC, rowid DESC").all(this.id, setId ?? null, setId ?? null) as Row[];
+    return rows.map((r) => this.toReelVideo(r));
+  }
+  /** Saves changes to a video. With `event`, also appends to its own history and the audit log. */
+  updateReelVideo(id: string, changes: Partial<Omit<ReelVideo, "id" | "item_id" | "set_id" | "created_at" | "history">>, event?: { actor: string; name: string; detail?: object }) {
+    const { id: _, item_id, set_id: __, status, created_at: ___, ...data } = { ...this.reelVideo(id), ...changes };
+    if (event) data.history = [...data.history, { at: now(), actor: event.actor, event: event.name, ...event.detail }];
+    this.db.prepare("UPDATE reel_videos SET status=?, data=? WHERE id=? AND client_id=?").run(status, JSON.stringify(data), id, this.id);
+    if (event) this.audit(event.actor, event.name, { video_id: id, item_id, ...event.detail });
   }
   /** Saves changes to a set. With `event`, also appends to the set's own history and the audit log. */
   updateVisualSet(id: string, changes: Partial<Pick<VisualSet, "status" | "slides" | "progress" | "error" | "note" | "decided_at">>, event?: { actor: string; name: string; detail?: object }) {
