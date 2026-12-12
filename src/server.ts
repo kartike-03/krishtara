@@ -2,6 +2,7 @@ import { existsSync, mkdirSync, readFileSync } from "node:fs";
 import { createServer, type IncomingMessage } from "node:http";
 import { createServer as createHttpsServer } from "node:https";
 import { igConfig } from "./instagram-api.ts";
+import { windsorConfig } from "./windsor-api.ts";
 import { tokenKey } from "./secrets.ts";
 import { startScheduler } from "./ig-sync.ts";
 import { fileURLToPath } from "node:url";
@@ -213,7 +214,7 @@ export function createApp(store: Store, llm: Llm, engine: EngineStatus = async (
           return { url, cookie: nonce };
         }
         if (action === "disconnect") return disconnect(client), { ok: true };
-        if (client.instagram().connection()?.status !== "CONNECTED") throw new Conflict("Connect Instagram first.");
+        if (!ig.windsor && client.instagram().connection()?.status !== "CONNECTED") throw new Conflict("Set up Windsor.ai (WINDSOR_API_KEY in .env), or connect Instagram, first.");
         void syncInstagram(ig, client, "manual");
         return { ok: true };
       }
@@ -365,7 +366,9 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
   const api = process.env.KISHTARA_ENGINE === "api";
   const engine: EngineStatus = api ? async () => ({ ready: true, label: "Claude API (billed per use)" }) : claudeCodeStatus;
   const { config, missing } = igConfig();
-  const instagram: IgDeps = { config, missing, key: tokenKey(), dir: `${dataDir}instagram/` };
+  // Windsor.ai is the primary Instagram source; Meta's own API is only used when Windsor.ai is not set up.
+  const windsor = windsorConfig();
+  const instagram: IgDeps = { windsor, config, missing, key: tokenKey(), dir: `${dataDir}instagram/` };
   const handler = createApp(store, api ? createApiLlm() : claudeCodeLlm, engine, { instagram, dashboardPort: port });
   handler.listen(port, "127.0.0.1", () => {
     store.recoverInterrupted(); // after the port is ours, so a second copy cannot disturb a running one
@@ -373,7 +376,8 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
     void engine().then((e) => console.log(`Model: ${e.label}`));
     startScheduler(instagram, store);
     // Meta needs an HTTPS redirect, so the OAuth callback gets its own local HTTPS listener.
-    const redirect = config ? new URL(config.redirectUri) : null;
+    if (windsor) console.log("Instagram: read through Windsor.ai, synced daily.");
+    const redirect = config && !windsor ? new URL(config.redirectUri) : null;
     if (redirect?.protocol === "https:" && /^(localhost|127\.0\.0\.1)$/.test(redirect.hostname)) {
       const key = `${dataDir}tls/localhost-key.pem`, cert = `${dataDir}tls/localhost.pem`;
       if (!existsSync(key) || !existsSync(cert)) return console.log("Instagram: run `npm run instagram:cert` once to create the local HTTPS certificate for the sign-in callback.");
@@ -382,6 +386,6 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
         if (path !== redirect.pathname) { res.writeHead(404); return res.end(); }
         handler.emit("request", Object.assign(req, { url: `/auth/instagram/callback${req.url!.slice(path.length)}` }), res);
       }).listen(Number(redirect.port || 443), "127.0.0.1", () => console.log(`Instagram sign-in callback: ${config!.redirectUri}`));
-    } else if (!config) console.log(`Instagram: not set up yet (${missing.join(", ")} missing in .env). See the README.`);
+    } else if (!config && !windsor) console.log("Instagram: not set up yet (WINDSOR_API_KEY missing in .env). See the README.");
   });
 }

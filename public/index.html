@@ -68,7 +68,8 @@ select[multiple] { min-height: 120px; }
 .preview { width: 100%; border: 0; display: block; margin: 8px 0; }
 input[type=checkbox] { width: auto; }
 label.check { font-weight: 400; margin: 4px 0; }
-.tag.FAILED, .tag.BLOCKED, .tag.REJECTED { color: var(--bad); }
+.tag.FAILED, .tag.BLOCKED, .tag.REJECTED, .tag.ERROR, .tag.EXPIRED { color: var(--bad); }
+.tag.CONNECTED { color: var(--accent); }
 .md { overflow-wrap: anywhere; }
 .md h3 { font-size: 16px; margin: 16px 0 6px; }
 .md pre, .md .scroll, .scroll { overflow-x: auto; max-width: 100%; }
@@ -307,32 +308,34 @@ function chart(points, { kind = "line", label, unit = "" }) {
 }
 
 function connectionCard(c) {
-  const connected = c.status === "CONNECTED";
+  const connected = c.status === "CONNECTED", windsor = c.provider === "windsor";
   const doit = (action) => attempt(async () => {
     const res = await api(`clients/${clientId}/instagram`, "POST", { action });
     if (action === "connect") { location.href = res.url; return; }
     await refresh(true);
   });
   const facts = [
-    ["Account", c.username ? `@${c.username}` : "–"], ["Account type", c.account_type ?? "–"], ["Followers", num(c.followers)],
-    ["Last successful sync", c.last_sync ? when(c.last_sync) : "Never"], ["Access", c.token ? `Valid for ${c.token.days_left} more day(s), renewed automatically` : connected ? "–" : "No token stored"],
-    ["History starts", c.baseline_date ?? "At the first connection"],
+    ["Account", c.username ? `@${c.username}` : "–"], ["Source", windsor ? "Windsor.ai (read-only)" : c.provider === "meta" ? "Meta's Instagram API (read-only)" : "–"], ["Followers", num(c.followers)],
+    ["Last successful sync", c.last_sync ? when(c.last_sync) : "Never"],
+    windsor ? ["Daily sync", "Automatic while KISHTARA runs"] : ["Access", c.token ? `Valid for ${c.token.days_left} more day(s), renewed automatically` : connected ? "–" : "No token stored"],
+    ["History starts", c.baseline_date ?? "At the first successful sync"],
   ];
   return h("section", { className: "card ig" },
     h("div", { className: "row", style: "align-items:center" },
       c.has_picture ? h("img", { className: "avatar", src: `/ig-media/${clientId}/profile.jpg`, alt: "" }) : h("span", { className: "avatar empty" }),
-      h("div", { className: "grow" }, h("strong", null, "Instagram"), " ", tag(c.status), c.syncing ? h("span", { className: "soft", role: "status" }, " · syncing…") : null,
-        h("br"), h("span", { className: "soft" }, connected ? `Connected as @${c.username}` : c.expected_username ? `For @${c.expected_username}` : "Not connected")),
-      !connected && h("button", { className: "primary", disabled: !c.setup.ready, onclick: doit("connect") }, c.status === "EXPIRED" ? "Reconnect Instagram" : "Connect Instagram"),
-      connected && h("button", { className: "primary", disabled: c.syncing, onclick: doit("sync") }, "Sync now")),
-    !c.setup.ready && h("div", { className: "error" }, h("p", null, "Before connecting:"), h("ul", null, c.setup.problems.map((p) => h("li", null, p))), h("p", { className: "soft" }, "The README section “Connect Instagram” has every step.")),
+      h("div", { className: "grow" }, h("strong", null, windsor ? "Instagram via Windsor.ai" : "Instagram"), " ", tag(c.status === "DISCONNECTED" && windsor ? "NOT_SYNCED_YET" : c.status), c.syncing ? h("span", { className: "soft", role: "status" }, " · syncing…") : null,
+        h("br"), h("span", { className: "soft" }, connected ? `Reading @${c.username}` : windsor ? "Press Sync now for the first sync." : c.expected_username ? `For @${c.expected_username}` : "Not set up")),
+      (windsor || connected) && h("button", { className: "primary", disabled: c.syncing || !c.setup.ready, onclick: doit("sync") }, "Sync now"),
+      !windsor && !connected && c.provider === "meta" && h("button", { className: "primary", disabled: !c.setup.ready, onclick: doit("connect") }, c.status === "EXPIRED" ? "Reconnect Instagram" : "Connect Instagram")),
+    !c.setup.ready && h("div", { className: "error" }, h("p", null, "Before syncing:"), h("ul", null, c.setup.problems.map((p) => h("li", null, p))), h("p", { className: "soft" }, "The README section “Instagram data through Windsor.ai” has every step.")),
+    c.stale && h("p", { className: "error" }, `The numbers below are from the last successful sync (${when(c.last_sync)}) and may be out of date. They stay available while syncing is failing.`),
     c.last_error && h("p", { className: "error" }, c.last_error),
-    c.missing_scopes.length > 0 && h("p", { className: "error" }, `Instagram did not grant: ${c.missing_scopes.join(", ")}. Some numbers will be missing until you reconnect and allow them.`),
-    c.rate_limited_until && h("p", { className: "soft" }, `Waiting for Meta's rate limit until ${when(c.rate_limited_until)}.`),
-    c.status !== "DISCONNECTED" && h("div", { className: "grid" }, facts.map(([k, v]) => h("div", null, h("span", { className: "soft" }, k), h("br"), h("strong", null, v)))),
+    !windsor && c.missing_scopes.length > 0 && h("p", { className: "error" }, `Instagram did not grant: ${c.missing_scopes.join(", ")}. Some numbers will be missing until you reconnect and allow them.`),
+    c.rate_limited_until && h("p", { className: "soft" }, `Waiting for the rate limit until ${when(c.rate_limited_until)}.`),
+    (c.status !== "DISCONNECTED" || c.last_sync) && h("div", { className: "grid" }, facts.map(([k, v]) => h("div", null, h("span", { className: "soft" }, k), h("br"), h("strong", null, v)))),
     c.unsupported.length > 0 && h("p", { className: "soft" }, "Not provided by Instagram for this account: " + c.unsupported.join(", ") + "."),
-    c.runs.length > 0 && details("syncruns", h("span", { className: "soft" }, "Sync history"), table(["Started", "Trigger", "Status", "Calls", "Notes"], c.runs.map((r) => [when(r.started_at), r.trigger, label(r.status), r.calls, r.error ?? (r.details.notes ?? []).join(" ")]))),
-    c.status !== "DISCONNECTED" && details("disconnect", h("span", { className: "soft" }, "Disconnect Instagram"),
+    c.runs.length > 0 && details("syncruns", h("span", { className: "soft" }, "Sync history"), table(["Started", "Trigger", "Status", "Requests", "Notes"], c.runs.map((r) => [when(r.started_at), r.trigger, label(r.status), r.calls, r.error ?? (r.details.notes ?? []).join(" ")]))),
+    !windsor && c.provider === "meta" && c.status !== "DISCONNECTED" && details("disconnect", h("span", { className: "soft" }, "Disconnect Instagram"),
       h("p", null, "Removes KISHTARA's access token. The numbers already synced stay, because they are your history. To remove the app's access on Instagram's side too, go to Instagram → Settings → Apps and websites."),
       h("button", { onclick: doit("disconnect") }, "Disconnect")));
 }
@@ -351,14 +354,14 @@ function kpiSection(g) {
   const f = g.followers, k = g.kpis, tile = (name, value, note, kind = "observed") =>
     h("div", { className: "card kpi" }, h("span", { className: "soft" }, name), h("b", null, value), h("small", { className: "soft" }, note ?? (kind === "calculated" ? "Calculated" : "From Instagram")));
   const item = (key) => k.items.find((i) => i.key === key);
-  const from = (key) => { const i = item(key); return tile(i.label, num(i.value), i.note); };
+  const from = (key) => { const i = item(key); return i && tile(i.label, num(i.value), i.note); };
   return [h("h2", null, "Key numbers"),
     h("div", { className: "grid kpis" },
       tile("Followers now", num(f.current?.count), f.current ? `${f.current.source === "instagram" ? "From Instagram" : "Entered by you"}, ${f.current.date}` : "Not recorded yet"),
       tile("Follower growth", f.net_change == null ? "–" : `${signedNum(f.net_change)}${f.percent_change == null ? "" : ` (${f.percent_change}%)`}`, f.period ? `${f.period.from} to ${f.period.to}` : "Needs two snapshots in this range", "calculated"),
       from("reach"), from("views"), from("accounts_engaged"), from("total_interactions"),
       tile("Engagement rate", num(k.engagement_rate.value, "%"), k.engagement_rate.formula, "calculated"),
-      from("saves"), from("shares"), from("comments"), from("likes"),
+      from("saves"), from("shares"), from("comments"), from("likes"), from("reposts"), from("profile_links_taps"),
       tile("Reels: average views", g.reels.published ? num(g.reels.average_views) : "–", g.reels.published ? `${g.reels.published} Reel(s) in range · ${num(g.reels.average_watch_seconds, " s")} average watch · ${num(g.reels.engagement_rate, "%")} engagement` : "No Reels with insights in this range")),
     k.notes.map((n) => h("p", { className: "soft" }, n))];
 }
@@ -594,7 +597,7 @@ const DRAW = {
   growth() {
     const c = state.connection, g = state.growth;
     return [h("h1", null, "Growth Intelligence"),
-      h("p", { className: "soft" }, "Real Instagram data, synced read-only through Meta's official API, and what it means for next week's content. Nothing is ever posted from here."),
+      h("p", { className: "soft" }, "Real Instagram data for @kishtara_co, synced read-only through Windsor.ai, and what it means for next week's content. Nothing is ever posted from here. “–” means no data; 0 means Instagram reported zero."),
       connectionCard(c),
       !g ? h("p", { className: "soft", role: "status" }, "Loading the numbers…") : [rangeBar(g), kpiSection(g), followerSection(g), contentSection(g), reportSection(), experimentSection(g)],
       manualSection()];

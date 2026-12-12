@@ -88,7 +88,7 @@ export function projection(snapshots: { date: string; count: number }[]) {
 }
 
 // ---------- Account KPIs ----------
-const LABELS: Record<string, string> = { reach: "Accounts reached", views: "Views", accounts_engaged: "Accounts engaged", total_interactions: "Interactions", likes: "Likes", comments: "Comments", shares: "Shares", saves: "Saves" };
+const LABELS: Record<string, string> = { reach: "Accounts reached", views: "Views", accounts_engaged: "Accounts engaged", total_interactions: "Interactions", likes: "Likes", comments: "Comments", shares: "Shares", saves: "Saves", reposts: "Reposts", profile_links_taps: "Profile link taps" };
 export function accountKpis(client: ClientStore, range: Range) {
   const ig = client.instagram();
   const rows = ig.accountInsights("day", range.start, range.end);

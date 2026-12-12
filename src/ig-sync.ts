@@ -4,12 +4,16 @@ import { authorizeUrl, downloadImage, exchangeCode, IgApiError, IgClient, longLi
 import { takeState, type ConnectionRow } from "./ig-store.ts";
 import { randomToken, seal, sha256, unseal } from "./secrets.ts";
 import { Conflict, type ClientStore, type Store } from "./store.ts";
+import { hideKey, WindsorClient, type WindsorConfig } from "./windsor-api.ts";
 
 /**
  * Connecting, syncing and disconnecting the Instagram account. Read-only: nothing here can post,
  * comment or message. The token is decrypted only inside this module, for the request that needs it.
  */
 export interface IgDeps {
+  /** Windsor.ai, the primary source. When set, the daily sync reads Instagram through it. */
+  windsor?: WindsorConfig | null;
+  /** Meta's own API: kept as an optional fallback, used only when Windsor.ai is not set up. */
   config: IgConfig | null;
   /** Why config is null: the missing environment variables. */
   missing?: string[];
@@ -32,6 +36,15 @@ export const COOKIE = "kishtara_ig_oauth";
 const day = (d: Date) => d.toISOString().slice(0, 10);
 
 export function readiness(deps: IgDeps) {
+  if (deps.windsor) return { ready: true, provider: "windsor" as const, problems: [] as string[] };
+  if (deps.config) {
+    const problems = deps.key ? [] : ["Add KISHTARA_TOKEN_KEY to .env (run npm run instagram:key)."];
+    return { ready: !problems.length, provider: "meta" as const, problems };
+  }
+  return { ready: false, provider: null, problems: ["Add WINDSOR_API_KEY to .env (Windsor.ai → API key), then restart KISHTARA."] };
+}
+/** Meta's OAuth needs its own credentials, whatever the primary source is. */
+function metaReadiness(deps: IgDeps) {
   const problems: string[] = [];
   if (!deps.config) problems.push(`Add ${(deps.missing ?? ["INSTAGRAM_APP_ID", "INSTAGRAM_APP_SECRET"]).join(" and ")} to .env.`);
   if (!deps.key) problems.push("Add KISHTARA_TOKEN_KEY to .env (run npm run instagram:key).");
@@ -45,8 +58,12 @@ export function connectionView(deps: IgDeps, client: ClientStore) {
   const nowMs = (deps.now?.() ?? new Date()).getTime();
   const expires = c?.token_expires_at ? Date.parse(c.token_expires_at) : null;
   const last = ig.lastSuccess();
+  const ready = readiness(deps);
   return {
-    setup: readiness(deps),
+    setup: ready,
+    provider: ready.provider,
+    // Data is kept when a sync fails; this says it may be out of date.
+    stale: !!last?.finished_at && nowMs - Date.parse(last.finished_at) > 36 * 3_600_000,
     redirect_uri: deps.config?.redirectUri ?? null,
     expected_username: deps.config?.expectedUsername ?? null,
     status: c?.status ?? "DISCONNECTED",
@@ -72,7 +89,8 @@ export function connectionView(deps: IgDeps, client: ClientStore) {
 
 /** Step 1: a one-time state, stored hashed, and a browser nonce that must come back with it. */
 export function startConnect(deps: IgDeps, client: ClientStore) {
-  const ready = readiness(deps);
+  if (deps.windsor) throw new Conflict("KISHTARA reads Instagram through Windsor.ai, so there is nothing to connect here. Use Sync now.");
+  const ready = metaReadiness(deps);
   if (!ready.ready) throw new Conflict(ready.problems.join(" "));
   const state = randomToken(), nonce = randomToken();
   client.instagram().createState(sha256(state), sha256(nonce));
@@ -101,7 +119,7 @@ export async function completeConnect(deps: IgDeps, store: Store, query: URLSear
   if (query.get("error")) return fail(query.get("error_reason") === "user_denied" ? "You cancelled the Instagram sign-in." : `Instagram refused the sign-in: ${redact(query.get("error_description") ?? query.get("error") ?? "")}`.slice(0, 300));
   const code = (query.get("code") ?? "").replace(/#_$/, "");
   if (!code) return fail("Instagram sent no authorization code.");
-  if (!deps.config || !deps.key) return fail(readiness(deps).problems.join(" "));
+  if (!deps.config || !deps.key) return fail(metaReadiness(deps).problems.join(" "));
   try {
     const o = options(deps);
     const short = await exchangeCode(deps.config, code, o);
@@ -150,10 +168,14 @@ export type SyncResult = { status: "SUCCESS" | "PARTIAL" | "FAILED" | "RATE_LIMI
  * later step fails; repeated syncs overwrite the same rows, so nothing is counted twice.
  */
 export async function syncInstagram(deps: IgDeps, client: ClientStore, trigger: string): Promise<SyncResult> {
-  const ig = client.instagram();
+  return deps.windsor ? syncWindsor(deps, deps.windsor, client, trigger) : syncMeta(deps, client, trigger);
+}
+
+async function syncMeta(deps: IgDeps, client: ClientStore, trigger: string): Promise<SyncResult> {
+  const ig = client.instagram("meta");
   const c = ig.connection();
   if (!c || c.status !== "CONNECTED" || !c.token || !c.ig_user_id) return { status: "SKIPPED", message: "Instagram is not connected." };
-  if (!deps.config || !deps.key) return { status: "SKIPPED", message: readiness(deps).problems.join(" ") };
+  if (!deps.config || !deps.key) return { status: "SKIPPED", message: metaReadiness(deps).problems.join(" ") };
   if (running.has(client.id)) return { status: "SKIPPED", message: "A sync is already running." };
   running.add(client.id);
   const now = deps.now?.() ?? new Date();
@@ -296,8 +318,10 @@ export function deleteImages(deps: IgDeps, clientId: string) {
 }
 
 /** Should the daily sync run now? Failed runs are retried after an hour, at most three times a day. */
-export function dueForSync(conn: ConnectionRow | null, runs: { started_at: string; status: string }[], now: Date): boolean {
-  if (!conn || conn.status !== "CONNECTED" || !conn.token) return false;
+export function dueForSync(conn: ConnectionRow | null, runs: { started_at: string; status: string }[], now: Date, windsor = false): boolean {
+  // Through Windsor.ai there is no token to lose: a key problem is retried like any failure, three times a day.
+  if (!windsor && (!conn || conn.status !== "CONNECTED" || !conn.token)) return false;
+  if (!conn) return true;
   if (conn.rate_limited_until && Date.parse(conn.rate_limited_until) > now.getTime()) return false;
   const today = runs.filter((r) => r.started_at.slice(0, 10) === day(now));
   if (today.some((r) => r.status === "SUCCESS" || r.status === "PARTIAL" || r.status === "RUNNING")) return false;
@@ -317,7 +341,7 @@ export function startScheduler(deps: IgDeps, store: Store, everyMs = 15 * 60_000
     for (const { id } of store.listClients()) {
       const client = store.client(id);
       const ig = client.instagram();
-      if (dueForSync(ig.connection(), ig.runs(10), deps.now?.() ?? new Date())) void syncInstagram(deps, client, "daily");
+      if (dueForSync(ig.connection(), ig.runs(10), deps.now?.() ?? new Date(), !!deps.windsor)) void syncInstagram(deps, client, "daily");
     }
   };
   const first = setTimeout(tick, 10_000);
@@ -325,4 +349,100 @@ export function startScheduler(deps: IgDeps, store: Store, everyMs = 15 * 60_000
   first.unref();
   timer.unref();
   return () => { clearTimeout(first); clearInterval(timer); };
+}
+
+// ---------- Windsor.ai ----------
+const MEDIA_FULL_DAYS = 730; // Instagram keeps insights for two years
+const MEDIA_RECENT_DAYS = 90;
+const shift = (d: string, n: number) => day(new Date(Date.parse(d) + n * DAY_MS));
+
+/**
+ * One sync through Windsor.ai, read-only. Each value is stored under the day it belongs to, so a
+ * retry overwrites the same rows. When Windsor.ai fails, everything synced before stays.
+ */
+async function syncWindsor(deps: IgDeps, cfg: WindsorConfig, client: ClientStore, trigger: string): Promise<SyncResult> {
+  if (running.has(client.id)) return { status: "SKIPPED", message: "A sync is already running." };
+  running.add(client.id);
+  const ig = client.instagram("windsor");
+  const now = deps.now?.() ?? new Date();
+  const today = day(now), yesterday = shift(today, -1);
+  const runId = ig.startRun(trigger);
+  let calls = 0;
+  const details: Record<string, unknown> = { source: "Windsor.ai" };
+  const notes: string[] = [];
+  const o = options(deps, () => void calls++);
+  const finish = (status: SyncResult["status"], error: string | null): SyncResult => {
+    ig.finishRun(runId, status, calls, error, { ...details, notes });
+    running.delete(client.id);
+    return { status, message: error ?? notes.join(" ") };
+  };
+  try {
+    const last = ig.lastSuccess();
+    if (last?.finished_at) {
+      const gap = Math.floor((Date.parse(today) - Date.parse(last.finished_at.slice(0, 10))) / DAY_MS);
+      if (gap > 1) notes.push(`No sync ran for ${gap - 1} day(s) while KISHTARA was not running. Follower counts for those days are unknown and are not estimated. Daily account insights for them are fetched now, up to ${BACKFILL_DAYS} days back.`);
+    }
+    const api = new WindsorClient(cfg, o);
+    const profile = await api.profile();
+    const before = ig.connection();
+    if (before?.ig_user_id && profile.account_id && before.ig_user_id !== profile.account_id)
+      throw new IgApiError("permission", `Windsor.ai now returns a different Instagram account (@${profile.username}) from the one KISHTARA has history for. Nothing was stored.`);
+    const accountId = profile.account_id || before?.ig_user_id || cfg.accountId;
+    if (!accountId) throw new IgApiError("invalid", "Windsor.ai returned no account id for the Instagram account.");
+    ig.saveConnection({
+      provider: "windsor", ig_user_id: accountId, username: profile.username, name: profile.name ?? before?.name ?? null,
+      followers: profile.followers_count, follows: profile.follows_count, media_count: profile.media_count,
+      status: "CONNECTED", connected_at: before?.connected_at ?? now.toISOString(),
+      // The follower history starts at the first successful sync; nothing earlier is claimed.
+      baseline_date: before?.baseline_date ?? today,
+    });
+    if (profile.followers_count != null) ig.snapshot(today, profile.followers_count, profile.follows_count, profile.media_count);
+    details.followers = profile.followers_count;
+
+    // Daily account insights: the days not stored yet (up to 30 back) and the last 3 again, as Windsor.ai refreshes those.
+    const stored = new Set(ig.accountDays());
+    let from = shift(today, -REFETCH_DAYS);
+    for (let back = BACKFILL_DAYS; back > REFETCH_DAYS; back--) if (!stored.has(shift(today, -back))) { from = shift(today, -back); break; }
+    const days = await api.accountDays(accountId, from, yesterday);
+    for (const [date, values] of days) ig.putAccountInsights(date, "day", values);
+    const asked = Math.round((Date.parse(yesterday) - Date.parse(from)) / DAY_MS) + 1;
+    details.account_days = days.size;
+    if (days.size < asked) notes.push(`Windsor.ai returned ${days.size} of ${asked} days asked for (${from} to ${yesterday}). The rest stay empty and are shown as missing, not as 0.`);
+    for (const [span, n] of [["7d", 7], ["30d", 30]] as const) {
+      const totals = await api.uniqueTotals(accountId, shift(yesterday, -(n - 1)), yesterday);
+      if (totals) ig.putAccountInsights(yesterday, span, totals);
+    }
+
+    // Posts: the last 90 days each time, and everything from the last two years once a week.
+    const fullRecently = ig.runs(60).some((r) => (r.status === "SUCCESS" || r.status === "PARTIAL") && r.details.media_window === "full" && now.getTime() - Date.parse(r.started_at) < 7 * DAY_MS);
+    details.media_window = fullRecently ? "recent" : "full";
+    const media = await api.media(accountId, shift(today, -(fullRecently ? MEDIA_RECENT_DAYS : MEDIA_FULL_DAYS)), today);
+    const known = new Map(ig.media().map((m) => [m.id, m]));
+    const items = client.listContent();
+    for (const m of media) {
+      const code = m.shortcode ?? shortcode(m.permalink ?? undefined);
+      ig.upsertMedia({ id: m.id, caption: m.caption, media_type: m.media_type, media_product_type: m.media_product_type, permalink: m.permalink, shortcode: code, timestamp: m.timestamp, like_count: m.like_count, comments_count: m.comments_count });
+      const linked = code ? items.find((i) => shortcode(i.permalink) === code) : undefined;
+      if (linked && known.get(m.id)?.content_item_id !== linked.id) ig.updateMedia(m.id, { content_item_id: linked.id });
+      if (!known.get(m.id)?.thumb && m.thumbnail) {
+        const image = await downloadImage(m.thumbnail, o); // Instagram's own image hosts only
+        if (image) { save(deps, client.id, `${m.id.replace(/\D/g, "")}.jpg`, image); ig.updateMedia(m.id, { thumb: 1 }); }
+      }
+      ig.putMediaInsights(m.id, today, m.insights);
+      ig.updateMedia(m.id, { insights_synced_at: now.toISOString() });
+    }
+    details.media = media.length;
+    ig.saveConnection({ last_error: null, rate_limited_until: null });
+    return finish("SUCCESS", null);
+  } catch (error) {
+    const e = error instanceof IgApiError ? error : null;
+    const message = hideKey(e ? e.message : `Sync failed: ${(error as Error).message}`, cfg.apiKey);
+    if (e?.kind === "rate_limit") {
+      ig.saveConnection({ provider: "windsor", rate_limited_until: new Date(now.getTime() + 60 * 60_000).toISOString(), last_error: "Windsor.ai's rate limit was reached. KISHTARA waits an hour; what was synced is kept." });
+      return finish("RATE_LIMITED", message);
+    }
+    const current = ig.connection();
+    ig.saveConnection({ provider: "windsor", last_error: `The last sync failed: ${message} The numbers synced before are kept.`, ...(current?.status === "CONNECTED" ? {} : { status: "ERROR" }) });
+    return finish("FAILED", message);
+  }
 }

@@ -54,7 +54,10 @@ export function migrate(db: DatabaseSync) {
   add("reports", "data", "TEXT");
   add("reports", "status", "TEXT NOT NULL DEFAULT 'SAVED'");
   add("reports", "fed_at", "TEXT");
+  // Where each Instagram number came from: 'windsor' (Windsor.ai) or 'meta' (Meta's API). Old rows keep NULL.
+  for (const table of ["followers", "instagram_connections", "instagram_account_insights", "instagram_media", "instagram_media_insights", "instagram_sync_runs"]) add(table, "provider", "TEXT");
 }
+export type Provider = "windsor" | "meta";
 
 export type ConnectionStatus = "CONNECTED" | "EXPIRED" | "ERROR" | "DISCONNECTED";
 export interface ConnectionRow {
@@ -62,6 +65,7 @@ export interface ConnectionRow {
   token: string | null; token_expires_at: string | null; token_refreshed_at: string | null; scopes: string[];
   status: ConnectionStatus; last_error: string | null; connected_at: string | null; baseline_date: string | null;
   followers: number | null; follows: number | null; media_count: number | null; unsupported: string[]; rate_limited_until: string | null; updated_at: string;
+  provider: Provider | null;
 }
 export interface MediaRow {
   id: string; caption: string | null; media_type: string; media_product_type: string | null; permalink: string | null; shortcode: string | null;
@@ -80,10 +84,13 @@ export class InstagramStore {
   private readonly db: DatabaseSync;
   readonly clientId: string;
   private readonly audit: (actor: string, event: string, detail: object) => void;
-  constructor(db: DatabaseSync, clientId: string, audit: (actor: string, event: string, detail: object) => void) {
+  /** Written on every row this store saves. */
+  readonly provider: Provider;
+  constructor(db: DatabaseSync, clientId: string, audit: (actor: string, event: string, detail: object) => void, provider: Provider = "meta") {
     this.db = db;
     this.clientId = clientId;
     this.audit = audit;
+    this.provider = provider;
   }
 
   connection(): ConnectionRow | null {
@@ -94,13 +101,13 @@ export class InstagramStore {
   }
   saveConnection(changes: Partial<ConnectionRow>) {
     const current = this.connection();
-    const next = { ...(current ?? { ig_user_id: null, username: null, name: null, account_type: null, profile_picture: null, token: null, token_expires_at: null, token_refreshed_at: null, scopes: [], status: "DISCONNECTED", last_error: null, connected_at: null, baseline_date: null, followers: null, follows: null, media_count: null, unsupported: [], rate_limited_until: null }), ...changes, updated_at: now() } as ConnectionRow;
-    this.db.prepare(`INSERT INTO instagram_connections (client_id, ig_user_id, username, name, account_type, profile_picture, token, token_expires_at, token_refreshed_at, scopes, status, last_error, connected_at, baseline_date, followers, follows, media_count, unsupported, rate_limited_until, updated_at)
-      VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(client_id) DO UPDATE SET ig_user_id=excluded.ig_user_id, username=excluded.username, name=excluded.name, account_type=excluded.account_type,
+    const next = { ...(current ?? { ig_user_id: null, username: null, name: null, account_type: null, profile_picture: null, token: null, token_expires_at: null, token_refreshed_at: null, scopes: [], status: "DISCONNECTED", last_error: null, connected_at: null, baseline_date: null, followers: null, follows: null, media_count: null, unsupported: [], rate_limited_until: null, provider: null }), ...changes, updated_at: now() } as ConnectionRow;
+    this.db.prepare(`INSERT INTO instagram_connections (client_id, ig_user_id, username, name, account_type, profile_picture, token, token_expires_at, token_refreshed_at, scopes, status, last_error, connected_at, baseline_date, followers, follows, media_count, unsupported, rate_limited_until, updated_at, provider)
+      VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(client_id) DO UPDATE SET ig_user_id=excluded.ig_user_id, username=excluded.username, name=excluded.name, account_type=excluded.account_type,
       profile_picture=excluded.profile_picture, token=excluded.token, token_expires_at=excluded.token_expires_at, token_refreshed_at=excluded.token_refreshed_at, scopes=excluded.scopes, status=excluded.status,
       last_error=excluded.last_error, connected_at=excluded.connected_at, baseline_date=excluded.baseline_date, followers=excluded.followers, follows=excluded.follows, media_count=excluded.media_count,
-      unsupported=excluded.unsupported, rate_limited_until=excluded.rate_limited_until, updated_at=excluded.updated_at`)
-      .run(this.clientId, next.ig_user_id, next.username, next.name, next.account_type, next.profile_picture, next.token, next.token_expires_at, next.token_refreshed_at, JSON.stringify(next.scopes), next.status, next.last_error, next.connected_at, next.baseline_date, next.followers, next.follows, next.media_count, JSON.stringify(next.unsupported), next.rate_limited_until, next.updated_at);
+      unsupported=excluded.unsupported, rate_limited_until=excluded.rate_limited_until, updated_at=excluded.updated_at, provider=excluded.provider`)
+      .run(this.clientId, next.ig_user_id, next.username, next.name, next.account_type, next.profile_picture, next.token, next.token_expires_at, next.token_refreshed_at, JSON.stringify(next.scopes), next.status, next.last_error, next.connected_at, next.baseline_date, next.followers, next.follows, next.media_count, JSON.stringify(next.unsupported), next.rate_limited_until, next.updated_at, next.provider ?? null);
   }
 
   createState(stateHash: string, nonceHash: string) {
@@ -110,13 +117,13 @@ export class InstagramStore {
 
   /** Today's follower count from Instagram. Replaces a hand-entered count for the same day. */
   snapshot(date: string, followers: number, follows: number | null, media: number | null) {
-    this.db.prepare(`INSERT INTO followers (client_id, date, count, source, follows, media_count, synced_at) VALUES (?,?,?,'instagram',?,?,?)
-      ON CONFLICT DO UPDATE SET count=excluded.count, source='instagram', follows=excluded.follows, media_count=excluded.media_count, synced_at=excluded.synced_at`).run(this.clientId, date, followers, follows, media, now());
+    this.db.prepare(`INSERT INTO followers (client_id, date, count, source, follows, media_count, synced_at, provider) VALUES (?,?,?,'instagram',?,?,?,?)
+      ON CONFLICT DO UPDATE SET count=excluded.count, source='instagram', follows=excluded.follows, media_count=excluded.media_count, synced_at=excluded.synced_at, provider=excluded.provider`).run(this.clientId, date, followers, follows, media, now(), this.provider);
   }
 
   putAccountInsights(date: string, span: "day" | "7d" | "30d", values: Record<string, number | null>) {
-    const put = this.db.prepare("INSERT INTO instagram_account_insights (client_id, date, span, metric, value, fetched_at) VALUES (?,?,?,?,?,?) ON CONFLICT DO UPDATE SET value=excluded.value, fetched_at=excluded.fetched_at");
-    for (const [metric, value] of Object.entries(values)) put.run(this.clientId, date, span, metric, value, now());
+    const put = this.db.prepare("INSERT INTO instagram_account_insights (client_id, date, span, metric, value, fetched_at, provider) VALUES (?,?,?,?,?,?,?) ON CONFLICT DO UPDATE SET value=excluded.value, fetched_at=excluded.fetched_at, provider=excluded.provider");
+    for (const [metric, value] of Object.entries(values)) put.run(this.clientId, date, span, metric, value, now(), this.provider);
   }
   accountInsights(span: "day" | "7d" | "30d", start = "0000", end = "9999") {
     return this.db.prepare("SELECT date, metric, value FROM instagram_account_insights WHERE client_id=? AND span=? AND date>=? AND date<=? ORDER BY date").all(this.clientId, span, start, end) as { date: string; metric: string; value: number | null }[];
@@ -127,10 +134,10 @@ export class InstagramStore {
 
   upsertMedia(m: Omit<MediaRow, "first_seen" | "last_synced" | "insights_synced_at" | "thumb" | "content_item_id">) {
     const t = now();
-    this.db.prepare(`INSERT INTO instagram_media (client_id, id, caption, media_type, media_product_type, permalink, shortcode, timestamp, like_count, comments_count, first_seen, last_synced)
-      VALUES (?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT DO UPDATE SET caption=excluded.caption, media_type=excluded.media_type, media_product_type=excluded.media_product_type, permalink=excluded.permalink,
+    this.db.prepare(`INSERT INTO instagram_media (client_id, id, caption, media_type, media_product_type, permalink, shortcode, timestamp, like_count, comments_count, first_seen, last_synced, provider)
+      VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT DO UPDATE SET provider=excluded.provider, caption=excluded.caption, media_type=excluded.media_type, media_product_type=excluded.media_product_type, permalink=excluded.permalink,
       shortcode=excluded.shortcode, like_count=excluded.like_count, comments_count=excluded.comments_count, last_synced=excluded.last_synced`)
-      .run(this.clientId, m.id, m.caption, m.media_type, m.media_product_type, m.permalink, m.shortcode, m.timestamp, m.like_count, m.comments_count, t, t);
+      .run(this.clientId, m.id, m.caption, m.media_type, m.media_product_type, m.permalink, m.shortcode, m.timestamp, m.like_count, m.comments_count, t, t, this.provider);
   }
   updateMedia(id: string, changes: Partial<Pick<MediaRow, "thumb" | "content_item_id" | "insights_synced_at">>) {
     for (const [k, v] of Object.entries(changes)) {
@@ -143,8 +150,8 @@ export class InstagramStore {
   }
 
   putMediaInsights(mediaId: string, date: string, values: Record<string, number | null>) {
-    const put = this.db.prepare("INSERT INTO instagram_media_insights (client_id, media_id, date, metric, value) VALUES (?,?,?,?,?) ON CONFLICT DO UPDATE SET value=excluded.value");
-    for (const [metric, value] of Object.entries(values)) put.run(this.clientId, mediaId, date, metric, value);
+    const put = this.db.prepare("INSERT INTO instagram_media_insights (client_id, media_id, date, metric, value, provider) VALUES (?,?,?,?,?,?) ON CONFLICT DO UPDATE SET value=excluded.value, provider=excluded.provider");
+    for (const [metric, value] of Object.entries(values)) put.run(this.clientId, mediaId, date, metric, value, this.provider);
   }
   /** The newest value of every metric, per media. */
   latestMediaInsights(): Map<string, Record<string, number | null>> {
@@ -160,7 +167,7 @@ export class InstagramStore {
 
   startRun(trigger: string) {
     const id = newId("sync");
-    this.db.prepare("INSERT INTO instagram_sync_runs (id, client_id, trigger, started_at, status) VALUES (?,?,?,?,'RUNNING')").run(id, this.clientId, trigger, now());
+    this.db.prepare("INSERT INTO instagram_sync_runs (id, client_id, trigger, started_at, status, provider) VALUES (?,?,?,?,'RUNNING',?)").run(id, this.clientId, trigger, now(), this.provider);
     return id;
   }
   finishRun(id: string, status: string, calls: number, error: string | null, details: object) {

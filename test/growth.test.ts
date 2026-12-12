@@ -183,7 +183,7 @@ test("connect needs the app credentials and the token key; nothing fake is shown
   assert.equal(view.status, "DISCONNECTED");
   assert.equal(view.username, null);
   assert.equal(view.followers, null);
-  assert.deepEqual(view.setup.problems, ["Add INSTAGRAM_APP_ID to .env.", "Add KISHTARA_TOKEN_KEY to .env (run npm run instagram:key)."]);
+  assert.deepEqual(view.setup.problems, ["Add WINDSOR_API_KEY to .env (Windsor.ai → API key), then restart KISHTARA."]);
   assert.throws(() => startConnect(deps, s.client), /INSTAGRAM_APP_ID/);
   s.cleanup();
 });

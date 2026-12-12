@@ -2,7 +2,7 @@ import { DatabaseSync } from "node:sqlite";
 import { randomUUID } from "node:crypto";
 import type { AgentId } from "./agents.ts";
 import type { VisualSet } from "./studio.ts";
-import { InstagramStore, migrate } from "./ig-store.ts";
+import { InstagramStore, migrate, type Provider } from "./ig-store.ts";
 import type { BrandBrain, CampaignBrief, Draft, ExternalAction, Metrics, PlanItem, SpecialistResult, TaskStatus } from "./domain.ts";
 
 const SCHEMA = `
@@ -355,8 +355,8 @@ export class ClientStore {
   }
 
   /** Instagram's own count for the client and its database: read through here only. */
-  instagram() {
-    return new InstagramStore(this.db, this.id, (actor, event, detail) => this.audit(actor, event, detail));
+  instagram(provider: Provider = "meta") {
+    return new InstagramStore(this.db, this.id, (actor, event, detail) => this.audit(actor, event, detail), provider);
   }
 
   recordFollowers(date: string, count: number) {
