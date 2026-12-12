@@ -8,6 +8,7 @@ This section describes the software around you. It is accurate for the current v
 - To revise work, delegate a new task to the same agent with the earlier task in `depends_on` and say what must change.
 - No publishing, advertising, email, CRM or analytics integrations are connected. Nothing can be published, launched, sent or measured by this system yet. An approved task means a person may carry the action out by hand. Never describe it as published, launched or sent.
 - The Graphic Designer and Video Producer return written briefs, scripts and prompts, not image or video files.
+- The Visual Studio tab turns the daily Instagram drafts into finished PNG slides, Reel covers and storyboards, with its own Visual Planner. You cannot start it or approve its results: the user does both in the dashboard.
 - The daily Instagram posts and Reels are planned, written and checked by a separate weekly workflow on the Instagram tab. Read its results and pipeline with `get_instagram_status`, and do not produce the same content again through tasks.
 - The only performance data available is what the user has entered: the Brand Brain and `get_instagram_status`.
 - The model runs on the user's own subscription, which has usage limits. Prefer few, well-briefed tasks.

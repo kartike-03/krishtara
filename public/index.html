@@ -57,6 +57,16 @@ label > * { font-weight: 400; margin-top: 4px; }
 .error { color: var(--bad); }
 #toast { position: fixed; bottom: 20px; right: 20px; max-width: 420px; margin: 0; }
 #toast:empty { display: none; }
+.studio { display: grid; grid-template-columns: minmax(0, 440px) minmax(0, 1fr); gap: 20px; align-items: start; }
+.studio .shot { width: 100%; height: auto; display: block; border: 1px solid var(--line); border-radius: 4px; background: var(--panel); }
+.thumbs { display: flex; flex-wrap: wrap; gap: 6px; margin: 10px 0; }
+.thumbs button { padding: 2px; border-width: 2px; line-height: 0; position: relative; }
+.thumbs button[aria-current=true] { border-color: var(--accent); }
+.thumbs button.failed { border-color: var(--bad); }
+.thumbs img { width: 54px; height: auto; display: block; }
+progress { width: 100%; height: 10px; accent-color: var(--accent); }
+a.button { display: inline-block; border: 1px solid var(--line); background: var(--panel); border-radius: 6px; padding: 7px 14px; color: inherit; text-decoration: none; }
+@media (max-width: 900px) { .studio { grid-template-columns: 1fr; } }
 @media (max-width: 720px) { body { display: block; } aside { border-right: 0; border-bottom: 1px solid var(--line); } nav { flex-direction: row; flex-wrap: wrap; } main { padding: 20px 16px; } }
 </style>
 </head>
@@ -123,8 +133,9 @@ function markdown(text) {
   return out;
 }
 
-const VIEWS = { instagram: "Instagram", growth: "Growth", cmo: "CMO", tasks: "Tasks", approvals: "Approvals", campaigns: "Campaigns", brain: "Brand Brain", activity: "Activity" };
+const VIEWS = { instagram: "Instagram", studio: "Visual Studio", growth: "Growth", cmo: "CMO", tasks: "Tasks", approvals: "Approvals", campaigns: "Campaigns", brain: "Brand Brain", activity: "Activity" };
 let meta, state, clientId, view = "instagram", projectId = null, lastDrawn = "";
+const studio = { item: null, set: null, slide: 0 };
 const opened = new Set(), notes = {};
 const label = (s) => s.toLowerCase().replaceAll("_", " ").replace(/^./, (c) => c.toUpperCase());
 const tag = (s) => h("span", { className: "tag " + s }, label(s));
@@ -135,7 +146,7 @@ function details(id, summary, ...kids) {
 }
 
 function drawNav() {
-  const waiting = state && state.approvals.filter((a) => a.status === "PENDING").length + state.instagram.items.filter((i) => i.status === "AWAITING_APPROVAL").length;
+  const waiting = state && state.approvals.filter((a) => a.status === "PENDING").length + state.instagram.items.filter((i) => i.status === "AWAITING_APPROVAL").length + state.studio.sets.filter((s) => s.status === "READY").length;
   $("nav").replaceChildren(...Object.entries(VIEWS).map(([id, name]) =>
     h("button", { onclick: () => { view = id; draw(true); }, "aria-current": view === id ? "page" : "false" }, name, id === "approvals" && waiting ? h("span", { className: "tag PENDING" }, waiting) : null)));
 }
@@ -193,7 +204,11 @@ function contentActions(i) {
   ];
   if (i.status === "APPROVED") {
     const boxes = meta.checklist.map((text, n) => h("label", { className: "check" }, h("input", { type: "checkbox", id: `chk${n}${i.id}` }), " ", text));
-    return [h("h3", null, "Publish by hand"), boxes,
+    const visuals = state.studio.sets.find((s) => s.item_id === i.id && s.status === "APPROVED" && !s.outdated);
+    return [h("h3", null, "Publish by hand"),
+      visuals ? h("p", null, h("a", { className: "button", href: `/output/${clientId}/${visuals.id}/carousel.zip` }, "Download the approved visuals (ZIP)"))
+        : h("p", { className: "soft" }, "No approved visuals yet. Make them in the Visual Studio."),
+      boxes,
       h("div", { className: "row" }, h("button", { onclick: attempt(async () => { await navigator.clipboard.writeText(i.draft.caption + "\n\n" + i.draft.hashtags.map((t) => "#" + t.replace(/^#/, "")).join(" ")); toast("Caption copied."); }) }, "Copy caption and hashtags")),
       h("div", { className: "row" }, field("Published on", "pub" + i.id, { type: "date", value: today(), defaultValue: today(), max: today() }), field("Instagram link (optional)", "url" + i.id, { type: "url", placeholder: "https://www.instagram.com/p/" }),
         h("button", { className: "primary", onclick: attempt(async () => {
@@ -228,6 +243,92 @@ const DRAW = {
           project.status !== "RUNNING" && !mine.some((i) => ["APPROVED", "PUBLISHED"].includes(i.status)) && details("discard" + w.start, h("span", { className: "soft" }, "Discard this week and plan it again"),
             h("div", { className: "row" }, field("What was wrong? The next plan will avoid it", "why" + w.start, {}), h("button", { onclick: attempt(async () => { await api(`clients/${clientId}/discarded-weeks`, "POST", { start: w.start, reason: $("why" + w.start).value }); $("why" + w.start).value = ""; await refresh(true); }) }, "Discard week")))];
       }).flat()];
+  },
+  studio() {
+    const items = state.instagram.items.filter((i) => i.draft && ["AWAITING_APPROVAL", "APPROVED"].includes(i.status));
+    const out = [h("h1", null, "Visual Studio"),
+      h("p", { className: "soft" }, "Turns a post or Reel from the approval queue into finished, branded images. Nothing is published: you approve the visuals here and post them by hand.")];
+    if (!state.studio.renderer) out.push(h("p", { className: "error" }, "Google Chrome or Chromium was not found, so slides cannot be rendered. Install Chrome, or set KISHTARA_CHROME to its path, then restart KISHTARA."));
+    if (!items.length) return [...out, h("p", { className: "soft" }, "No posts or Reels are in the approval queue yet. Plan and write a week on the Instagram tab first.")];
+    const item = items.find((i) => i.id === studio.item) ?? items[0];
+    if (studio.item !== item.id) { studio.item = item.id; studio.set = null; studio.slide = 0; }
+    const sets = state.studio.sets.filter((s) => s.item_id === item.id);
+    const set = sets.find((s) => s.id === studio.set) ?? sets[0];
+    if (set && studio.set !== set.id) { studio.set = set.id; studio.slide = 0; }
+    const busy = sets.some((s) => s.status === "GENERATING");
+    const reel = item.draft.format === "reel";
+    const post = (body) => api(`clients/${clientId}/visual-sets/${set.id}`, "POST", body).then(() => refresh(true));
+    const pick = h("select", { "aria-label": "Post or Reel", onchange: (e) => { studio.item = e.target.value; studio.set = null; studio.slide = 0; draw(true); } },
+      items.map((i) => h("option", { value: i.id, selected: i.id === item.id }, `${prettyDay(i.date)} · ${i.kind === "REEL" ? "Reel" : "Post"} · ${i.plan.topic} (${label(i.status)})`)));
+    out.push(h("div", { className: "card" },
+      h("label", null, "Post or Reel", pick),
+      h("div", { className: "row" },
+        !reel && h("label", { className: "grow" }, "Format", h("select", { id: "vformat" }, h("option", { value: "portrait" }, "1080 × 1350 portrait (4:5)"), h("option", { value: "square" }, "1080 × 1080 square"))),
+        reel && h("p", { className: "grow soft" }, "Reels get a 1080 × 1920 cover and one storyboard frame per scene."),
+        h("label", { className: "grow" }, "Layout planning", h("select", { id: "vplanner" }, h("option", { value: "agent" }, "Visual Planner (one Claude call)"), h("option", { value: "quick" }, "Quick layout from the draft (no Claude call)"))),
+        h("button", { className: "primary", disabled: busy || !state.studio.renderer, onclick: attempt(async () => {
+          const res = await api(`clients/${clientId}/visuals/${item.id}`, "POST", { format: reel ? "portrait" : $("vformat").value, planner: $("vplanner").value });
+          studio.set = res.id; studio.slide = 0; await refresh(true);
+        }) }, sets.length ? "Generate new visuals" : "Generate visuals"))));
+    if (!set) return [...out, h("p", { className: "soft" }, "No visuals for this item yet.")];
+
+    out.push(h("h2", null, `Version ${set.dir.split("/").at(-1).slice(1)} `, tag(set.status)),
+      sets.length > 1 && h("p", null, h("select", { "aria-label": "Version", onchange: (e) => { studio.set = e.target.value; studio.slide = 0; draw(true); } },
+        sets.map((s) => h("option", { value: s.id, selected: s.id === set.id }, `Version ${s.dir.split("/").at(-1).slice(1)}: ${label(s.status)}, ${when(s.created_at)}`)))),
+      h("p", { className: "soft" }, `${set.planner === "agent" ? "Planned by the Visual Planner" : "Quick layout from the draft"} · ${when(set.created_at)} · saved in output/${set.dir}`),
+      set.outdated && h("p", { className: "error" }, "The draft changed after these visuals were made. Generate new visuals before approving."),
+      set.error && h("p", { className: "error" }, set.error),
+      set.note && h("p", null, h("strong", null, "Rejected because: "), set.note),
+      set.progress && h("div", { className: "card", role: "status" }, h("p", null, set.progress.step), h("progress", { value: set.progress.done, max: set.progress.total || 1 })));
+    if (!set.slides.length) return out;
+
+    const n = Math.min(studio.slide, set.slides.length - 1), s = set.slides[n];
+    studio.slide = n;
+    const src = (sl, preview) => `/output/${clientId}/${set.id}/${preview ? "preview-" : ""}${sl.file}?r=${sl.revision}`;
+    const go = (k) => () => { studio.slide = Math.max(0, Math.min(set.slides.length - 1, k)); draw(true); };
+    const failed = set.slides.filter((x) => x.status === "FAILED");
+    const lines = (items) => items.map((i) => (i.title ? `${i.title} | ${i.text}` : i.text)).join("\n");
+    const key = `${set.id}-${s.n}`;
+    out.push(failed.length > 0 && h("p", { className: "error" }, `${failed.length} slide(s) failed QA: ${failed.map((x) => x.n).join(", ")}. Regenerate or edit them, then approve.`),
+      h("div", { className: "studio" },
+        h("div", null,
+          h("img", { className: "shot", src: src(s), alt: `Slide ${s.n}: ${s.spec.headline}` }),
+          h("div", { className: "row", style: "align-items:center;margin-top:10px" }, h("button", { onclick: go(n - 1), disabled: n === 0 }, "Previous"), h("span", { className: "soft" }, `${reel ? (s.n === 1 ? "Cover" : `Scene ${s.n - 1}`) : `Slide ${s.n}`} of ${set.slides.length}`), h("button", { onclick: go(n + 1), disabled: n === set.slides.length - 1 }, "Next")),
+          h("div", { className: "thumbs" }, set.slides.map((x, k) => h("button", { onclick: go(k), "aria-current": String(k === n), className: x.status === "FAILED" ? "failed" : "", title: `${x.n}. ${x.spec.headline}${x.status === "FAILED" ? " (failed QA)" : ""}` }, h("img", { src: src(x, true), alt: "" }))))),
+        h("div", null,
+          h("p", null, h("strong", null, `${label(s.spec.layout)} on ${s.spec.background}`), " ", tag(s.status === "READY" ? "PASSED" : "FAILED"), s.edited ? h("span", { className: "soft" }, " · edited by you") : null, s.revision > 1 ? h("span", { className: "soft" }, ` · revision ${s.revision}`) : null),
+          s.problems.length > 0 && h("div", { className: "error" }, h("strong", null, "QA found:"), h("ul", null, s.problems.map((p) => h("li", null, p)))),
+          s.corrections.length > 0 && h("div", { className: "soft" }, h("strong", null, "Corrected automatically:"), h("ul", null, s.corrections.map((p) => h("li", null, p)))),
+          s.scene && table(["Seconds", "On screen", "Voiceover", "Visual"], [[s.scene.seconds, s.scene.on_screen_text, s.scene.voiceover, s.scene.visual]]),
+          h("p", { className: "row" }, h("a", { className: "button", href: src(s) + "&download=1" }, "Download this slide"), h("a", { className: "button", href: `/output/${clientId}/${set.id}/carousel.zip` }, `Download all (ZIP)${set.status === "APPROVED" ? "" : ", not approved yet"}`)),
+          set.status !== "GENERATING" && [
+            details("regen" + key, "Regenerate this slide",
+              h("p", { className: "soft" }, "The Visual Planner redoes only this slide. Uses one Claude call."),
+              h("div", { className: "row" }, field("What should change (optional)", "rn" + key, {}), h("button", { onclick: attempt(() => post({ action: "regenerate_slide", slide: s.n, note: $("rn" + key).value })) }, "Regenerate"))),
+            details("edit" + key, "Edit the text",
+              h("p", { className: "soft" }, "Re-rendered and checked straight away, with no Claude call. Items go one per line; write “left | right” for two parts."),
+              h("label", null, "Label", h("input", { id: "ee" + key, value: s.spec.eyebrow, defaultValue: s.spec.eyebrow })),
+              h("label", null, "Headline", h("input", { id: "eh" + key, value: s.spec.headline, defaultValue: s.spec.headline })),
+              h("label", null, "Body", h("textarea", { id: "eb" + key, rows: 4, value: s.spec.body, defaultValue: s.spec.body })),
+              h("label", null, "Items", h("textarea", { id: "ei" + key, rows: 4, value: lines(s.spec.items), defaultValue: lines(s.spec.items) })),
+              h("button", { className: "primary", onclick: attempt(async (e) => {
+                e.target.disabled = true;
+                try {
+                  const items = $("ei" + key).value.split("\n").map((l) => l.trim()).filter(Boolean).map((l) => { const [a, ...b] = l.split(" | "); return b.length ? { title: a.trim(), text: b.join(" | ").trim() } : { title: "", text: a }; });
+                  await post({ action: "edit_slide", slide: s.n, eyebrow: $("ee" + key).value.trim(), headline: $("eh" + key).value, body: $("eb" + key).value.trim(), items });
+                } finally { e.target.disabled = false; }
+              }) }, "Save and re-render")),
+          ],
+          ["READY", "NEEDS_ATTENTION", "APPROVED"].includes(set.status) && h("div", { className: "card" },
+            h("h3", null, "Your decision"),
+            h("p", { className: "soft" }, "Approving marks these visuals as ready to post by hand. Nothing is published."),
+            h("label", null, "What should change, if you reject them", h("input", { id: "vrej" + set.id })),
+            h("div", { className: "row" },
+              set.status !== "APPROVED" && h("button", { className: "primary", disabled: set.status !== "READY" || set.outdated, onclick: attempt(() => post({ action: "approve" })) }, "Approve visuals"),
+              h("button", { onclick: attempt(() => post({ action: "reject", note: $("vrej" + set.id).value })) }, "Reject"))))),
+      reel && [h("h2", null, "Storyboard"), table(["Frame", "Seconds", "On screen", "Voiceover", "Visual instructions"], set.slides.map((x) => x.scene ? [`Scene ${x.n - 1}`, x.scene.seconds, x.scene.on_screen_text, x.scene.voiceover, x.scene.visual] : ["Cover", null, x.spec.headline, "", "Reel cover, 1080 × 1920"]))],
+      set.history.length > 0 && details("hist" + set.id, h("span", { className: "soft" }, "History of this version"), table(["Time", "Who", "What"], [...set.history].reverse().map((e) => [when(e.at), e.actor, label(e.event.replace("visuals.", "")) + (e.slide ? ` (slide ${e.slide})` : "") + (e.note ? `: ${e.note}` : "")]))));
+    return out;
   },
   growth() {
     const { performance: p, items, reports, followers } = state.instagram;
@@ -283,6 +384,11 @@ const DRAW = {
   approvals: () => [h("h1", null, "Approvals"),
     h("p", { className: "soft" }, "No publishing, ad or email accounts are connected. Approving marks the work as ready to use, and nothing is sent or published."),
     state.instagram.items.filter((i) => i.status === "AWAITING_APPROVAL").map(contentCard),
+    state.studio.sets.filter((s) => s.status === "READY").map((s) => {
+      const item = state.instagram.items.find((i) => i.id === s.item_id);
+      return h("div", { className: "card" }, h("strong", null, "Visuals ready for approval"), " ", tag(s.status), h("br"), item ? `${prettyDay(item.date)}: ${item.plan.topic}` : s.item_id,
+        h("div", { className: "row" }, h("button", { className: "primary", onclick: () => { studio.item = s.item_id; studio.set = s.id; studio.slide = 0; view = "studio"; draw(true); } }, "Review in the Visual Studio")));
+    }),
     state.approvals.length ? state.approvals.map((a) => {
       const t = state.tasks.find((t) => t.id === a.task_id);
       const head = h("span", null, h("strong", null, label(a.action)), " ", tag(a.status), h("br"), t.brief.objective);
@@ -292,7 +398,7 @@ const DRAW = {
       const decide = (decision) => attempt(async () => { await api(`clients/${clientId}/approvals/${a.id}`, "POST", { decision, note: notes[a.id] ?? "" }); await refresh(true); });
       return h("div", { className: "card" }, head, h("p", { className: "soft" }, `Prepared by ${meta.agents[t.agent]}`), taskResult(t),
         h("div", { className: "row" }, h("div", { className: "grow" }, note), h("button", { className: "primary", onclick: decide("APPROVED") }, "Approve"), h("button", { onclick: decide("REJECTED") }, "Reject")));
-    }) : !state.instagram.items.some((i) => i.status === "AWAITING_APPROVAL") && h("p", { className: "soft" }, "Nothing is waiting for you.")],
+    }) : !state.instagram.items.some((i) => i.status === "AWAITING_APPROVAL") && !state.studio.sets.some((s) => s.status === "READY") && h("p", { className: "soft" }, "Nothing is waiting for you.")],
   campaigns: () => [h("h1", null, "Campaigns"), state.campaigns.length ? [...state.campaigns].reverse().map((c) =>
     details(c.id, h("strong", null, c.brief.name), h("div", { className: "scroll" }, h("table", null, Object.entries(c.brief).map(([k, v]) => h("tr", null, h("th", null, label(k)), h("td", null, Array.isArray(v) ? v.join("; ") : v)))))))
     : h("p", { className: "soft" }, "Campaign briefs appear here once the CMO plans one.")],
@@ -357,6 +463,11 @@ async function switchClient() {
   $("main").replaceChildren(); // an unsent message must not carry over to another client
   draw(true);
 }
+document.addEventListener("keydown", (e) => {
+  if (view !== "studio" || /INPUT|TEXTAREA|SELECT/.test(document.activeElement?.tagName ?? "") || !["ArrowLeft", "ArrowRight"].includes(e.key)) return;
+  studio.slide = Math.max(0, studio.slide + (e.key === "ArrowLeft" ? -1 : 1));
+  draw(true);
+});
 $("client").onchange = attempt(async (e) => { clientId = e.target.value || null; await switchClient(); });
 attempt(async () => { meta = await api("meta"); $("engine").textContent = "Model: " + meta.engine.label; $("engine").className = meta.engine.ready ? "" : "error"; await loadClients(); })();
 setInterval(() => { if (!document.hidden) refresh().catch((e) => toast("Lost contact with KISHTARA: " + e.message)); }, 2000);

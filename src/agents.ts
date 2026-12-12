@@ -10,6 +10,8 @@ interface Agent {
   reviewer?: boolean;
   /** This agent's work always needs approval, whatever the CMO asked for. */
   alwaysApprove?: Exclude<ExternalAction, "none">;
+  /** Works only inside a fixed workflow (the Visual Studio), so the CMO cannot delegate to it. */
+  workflowOnly?: boolean;
 }
 
 export const AGENTS = {
@@ -88,10 +90,16 @@ export const AGENTS = {
     role: "Check work against the Brand Brain for voice, guidelines, unsupported claims, sensitive topics and compliance risk. Give a clear verdict (pass or revise) and quote each problem with a fix.",
     reviewer: true,
   },
+  visual_planner: {
+    name: "Visual Planner",
+    role: "Turn an approved post or Reel draft into a slide-by-slide visual plan: for each slide the layout, background, headline, short supporting text, items, icon and emphasis. Read the draft's educational goal first. Give every slide one core idea, cut text hard, and vary layouts so no two neighbouring slides look the same. Use only the words, facts and numbers in the draft: shorten and split, never add. The slides are rendered by code from your plan, so describe nothing else.",
+    workflowOnly: true,
+  },
 } satisfies Record<string, Agent>;
 
 export type AgentId = keyof typeof AGENTS;
-export const AGENT_IDS = Object.keys(AGENTS) as [AgentId, ...AgentId[]];
+/** The specialists the CMO can delegate to. Workflow-only agents are left out. */
+export const AGENT_IDS = (Object.keys(AGENTS) as AgentId[]).filter((id) => !(AGENTS[id] as Agent).workflowOnly) as [AgentId, ...AgentId[]];
 export const getAgent = (id: AgentId): Agent => AGENTS[id];
 
 export const specialistSystem = (id: AgentId) => `You are the ${AGENTS[id].name} in KISHTARA Marketing OS, an AI marketing department. The CMO agent gives you one task at a time.

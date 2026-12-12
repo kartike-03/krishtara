@@ -55,9 +55,9 @@ export function visualSpec(t: TemplateId, hex: Palette, slides: number): string 
   ].filter(Boolean).map((line) => `- ${line}`).join("\n");
 }
 
-const esc = (text: string) => text.replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
+export const esc = (text: string) => text.replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
 /** Escapes first, then marks the keywords, so text can never become HTML. */
-function rich(text: string, keywords: string[]) {
+export function rich(text: string, keywords: string[]) {
   const words = keywords.map((k) => esc(k.trim())).filter(Boolean).sort((a, b) => b.length - a.length).map((k) => k.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"));
   return words.length ? esc(text).replace(new RegExp(`(?<![\\w&#])(${words.join("|")})(?!\\w)`, "gi"), "<em>$1</em>") : esc(text);
 }

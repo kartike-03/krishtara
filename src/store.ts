@@ -1,6 +1,7 @@
 import { DatabaseSync } from "node:sqlite";
 import { randomUUID } from "node:crypto";
 import type { AgentId } from "./agents.ts";
+import type { VisualSet } from "./studio.ts";
 import type { BrandBrain, CampaignBrief, Draft, ExternalAction, Metrics, PlanItem, SpecialistResult, TaskStatus } from "./domain.ts";
 
 const SCHEMA = `
@@ -41,6 +42,12 @@ CREATE TABLE IF NOT EXISTS reports (
 CREATE TABLE IF NOT EXISTS discarded_weeks (
   seq INTEGER PRIMARY KEY AUTOINCREMENT, client_id TEXT NOT NULL, start TEXT NOT NULL, reason TEXT NOT NULL,
   strategy TEXT, items TEXT NOT NULL, at TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS visual_sets (
+  id TEXT PRIMARY KEY, client_id TEXT NOT NULL, item_id TEXT NOT NULL, kind TEXT NOT NULL, format TEXT NOT NULL,
+  planner TEXT NOT NULL, status TEXT NOT NULL, draft_hash TEXT NOT NULL, dir TEXT NOT NULL,
+  slides TEXT NOT NULL DEFAULT '[]', progress TEXT, error TEXT, note TEXT, history TEXT NOT NULL DEFAULT '[]',
+  created_at TEXT NOT NULL, decided_at TEXT);
+CREATE INDEX IF NOT EXISTS visual_sets_item ON visual_sets (client_id, item_id);
 CREATE TRIGGER IF NOT EXISTS audit_no_update BEFORE UPDATE ON audit BEGIN SELECT RAISE(ABORT, 'audit log is append-only'); END;
 CREATE TRIGGER IF NOT EXISTS audit_no_delete BEFORE DELETE ON audit BEGIN SELECT RAISE(ABORT, 'audit log is append-only'); END;
 `;
@@ -131,6 +138,7 @@ export class Store {
       new ClientStore(this.db, row.client_id).audit("system", "task.interrupted", { task_id: row.id });
     }
     this.db.prepare("UPDATE projects SET status='FAILED', error=? WHERE status='RUNNING'").run(message);
+    this.db.prepare("UPDATE visual_sets SET status='FAILED', error=?, progress=NULL WHERE status='GENERATING'").run(message);
   }
 
   listClients() {
@@ -355,5 +363,34 @@ export class ClientStore {
   }
   listReports() {
     return this.db.prepare("SELECT id, project_id, text, created_at FROM reports WHERE client_id=? ORDER BY created_at DESC, rowid DESC").all(this.id) as unknown as { id: string; project_id: string; text: string; created_at: string }[];
+  }
+
+  createVisualSet(set: Omit<VisualSet, "id" | "created_at" | "decided_at" | "slides" | "progress" | "error" | "note" | "history" | "status">) {
+    const id = newId("vis");
+    this.db.prepare("INSERT INTO visual_sets (id, client_id, item_id, kind, format, planner, status, draft_hash, dir, created_at) VALUES (?,?,?,?,?,?,'GENERATING',?,?,?)")
+      .run(id, this.id, set.item_id, set.kind, set.format, set.planner, set.draft_hash, set.dir, now());
+    this.audit("user", "visuals.requested", { set_id: id, item_id: set.item_id, format: set.format, planner: set.planner });
+    return id;
+  }
+  private toVisualSet(r: Row): VisualSet {
+    const { client_id: _, ...rest } = r;
+    return { ...rest, slides: JSON.parse(r.slides), progress: r.progress ? JSON.parse(r.progress) : null, history: JSON.parse(r.history) } as VisualSet;
+  }
+  visualSet(id: string) {
+    const row = this.db.prepare("SELECT * FROM visual_sets WHERE id=? AND client_id=?").get(id, this.id) as Row | undefined;
+    if (!row) throw new NotFound("Visual set not found");
+    return this.toVisualSet(row);
+  }
+  listVisualSets(itemId?: string): VisualSet[] {
+    const rows = this.db.prepare("SELECT * FROM visual_sets WHERE client_id=? AND (? IS NULL OR item_id=?) ORDER BY created_at DESC, rowid DESC").all(this.id, itemId ?? null, itemId ?? null) as Row[];
+    return rows.map((r) => this.toVisualSet(r));
+  }
+  /** Saves changes to a set. With `event`, also appends to the set's own history and the audit log. */
+  updateVisualSet(id: string, changes: Partial<Pick<VisualSet, "status" | "slides" | "progress" | "error" | "note" | "decided_at">>, event?: { actor: string; name: string; detail?: object }) {
+    const next = { ...this.visualSet(id), ...changes };
+    if (event) next.history = [...next.history, { at: now(), actor: event.actor, event: event.name, ...event.detail }];
+    this.db.prepare("UPDATE visual_sets SET status=?, slides=?, progress=?, error=?, note=?, decided_at=?, history=? WHERE id=? AND client_id=?")
+      .run(next.status, JSON.stringify(next.slides), next.progress ? JSON.stringify(next.progress) : null, next.error, next.note, next.decided_at, JSON.stringify(next.history), id, this.id);
+    if (event) this.audit(event.actor, event.name, { set_id: id, item_id: next.item_id, ...event.detail });
   }
 }

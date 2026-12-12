@@ -1,4 +1,4 @@
-import { mkdirSync, readFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync } from "node:fs";
 import { createServer, type IncomingMessage } from "node:http";
 import { fileURLToPath } from "node:url";
 import { z } from "zod";
@@ -10,6 +10,8 @@ import { ContentAction, CHECKLIST, actOnContent, instagramState, runReport, runW
 import { createApiLlm, type Llm } from "./llm.ts";
 import { Conflict, NotFound, Store } from "./store.ts";
 import { draftPreview, palette, templateGallery } from "./visual.ts";
+import type { Renderer } from "./render.ts";
+import { decideVisuals, editSlide, exportZip, regenerateSlide, rendererReady, runVisuals, setFile, SlideEdit, startVisuals, studioState, type StudioDeps } from "./studio.ts";
 
 /** The only files served from brand/. */
 const ASSETS: Record<string, string> = Object.fromEntries([
@@ -30,6 +32,14 @@ const UserMessage = z.object({ message: z.string().trim().min(1).max(50_000) });
 const WeekStart = z.object({ start: z.iso.date() });
 const DiscardWeek = WeekStart.extend({ reason: z.string().trim().min(1, "Say what was wrong, so the next plan avoids it").max(5_000) });
 const Followers = z.object({ date: z.iso.date(), count: z.number().int().min(0).max(1_000_000_000) });
+const VisualRequest = z.object({ format: z.enum(["portrait", "square"]).default("portrait"), planner: z.enum(["agent", "quick"]).default("agent") });
+const slide = z.number().int().min(1).max(20);
+const VisualAction = z.discriminatedUnion("action", [
+  z.object({ action: z.literal("regenerate_slide"), slide, note: z.string().trim().max(2_000).default("") }),
+  z.object({ action: z.literal("edit_slide"), slide, ...SlideEdit.shape }),
+  z.object({ action: z.literal("approve") }),
+  z.object({ action: z.literal("reject"), note: z.string().trim().max(5_000).default("") }),
+]);
 const Decision = z.object({ decision: z.enum(["APPROVED", "REJECTED"]), note: z.string().max(5_000).default("") });
 
 async function body<T>(req: IncomingMessage, schema: z.ZodType<T>): Promise<T> {
@@ -55,8 +65,31 @@ async function body<T>(req: IncomingMessage, schema: z.ZodType<T>): Promise<T> {
 
 type EngineStatus = () => Promise<{ ready: boolean; label: string }>;
 
-export function createApp(store: Store, llm: Llm, engine: EngineStatus = async () => ({ ready: true, label: "Scripted test model" })) {
+export interface AppOptions {
+  /** Where generated visuals are saved. Defaults to output/ in the project. */
+  outputDir?: string;
+  /** Replaces the Chrome renderer, for tests. */
+  openRenderer?: () => Promise<Renderer>;
+}
+
+export function createApp(store: Store, llm: Llm, engine: EngineStatus = async () => ({ ready: true, label: "Scripted test model" }), options: AppOptions = {}) {
   const page = () => readFileSync(new URL("../public/index.html", import.meta.url));
+  const studio: StudioDeps = { llm, root: options.outputDir ?? fileURLToPath(new URL("../output/", import.meta.url)), ...(options.openRenderer ? { open: options.openRenderer } : {}) };
+
+  /** /output/:client/:set/:file serves one generated slide, its preview, metadata or the ZIP. */
+  function output(path: string): { type: string; data: Buffer; download?: string } {
+    const [, , clientId = "", setId = "", name = "", ...rest] = path.split("/");
+    if (rest.length) throw new NotFound("Not found");
+    const client = store.client(clientId);
+    const set = client.visualSet(setId);
+    if (name === "carousel.zip") {
+      const { name: file, data } = exportZip(studio.root, client, set.id);
+      return { type: "application/zip", data, download: file };
+    }
+    const file = setFile(studio.root, set, name);
+    if (!file || !existsSync(file)) throw new NotFound("Not found");
+    return { type: name.endsWith(".json") ? "application/json" : "image/png", data: readFileSync(file) };
+  }
 
   /** /visuals/:client/templates shows all templates, /visuals/:client/:item one draft in its template. */
   function visuals(path: string) {
@@ -101,6 +134,7 @@ export function createApp(store: Store, llm: Llm, engine: EngineStatus = async (
           approvals: client.listApprovals(),
           audit: client.auditLog(),
           instagram: instagramState(client),
+          studio: { sets: studioState(client), renderer: rendererReady() },
         };
       case "PUT clients/:id/brain":
         client.updateBrain(await body(req, BrandBrainInput), "user");
@@ -119,6 +153,21 @@ export function createApp(store: Store, llm: Llm, engine: EngineStatus = async (
       case "POST clients/:id/content/:item":
         actOnContent(client, itemId!, await body(req, ContentAction));
         return { ok: true };
+      case "POST clients/:id/visuals/:item": {
+        const id = startVisuals(client, itemId!, await body(req, VisualRequest));
+        void runVisuals(studio, client, id); // records its own failures; the dashboard polls for progress
+        return { id };
+      }
+      case "POST clients/:id/visual-sets/:item": {
+        const input = await body(req, VisualAction);
+        if (input.action === "approve" || input.action === "reject") decideVisuals(studio, client, itemId!, input.action, input.action === "reject" ? input.note : "");
+        else if (input.action === "regenerate_slide") void regenerateSlide(studio, client, itemId!, input.slide, input.note);
+        else {
+          const { action: _, slide: n, ...edit } = input;
+          await editSlide(studio, client, itemId!, n, edit);
+        }
+        return { ok: true };
+      }
       case "POST clients/:id/followers": {
         const { date, count } = await body(req, Followers);
         client.recordFollowers(date, count);
@@ -173,6 +222,17 @@ export function createApp(store: Store, llm: Llm, engine: EngineStatus = async (
           "content-security-policy": "default-src 'none'; img-src 'self'; font-src 'self'; style-src 'unsafe-inline'; frame-ancestors 'self'",
         });
         return res.end(html);
+      }
+      if (req.method === "GET" && path.startsWith("/output/")) {
+        const file = output(path);
+        const download = new URL(req.url ?? "/", "http://localhost").searchParams.has("download");
+        res.writeHead(200, {
+          "content-type": file.type,
+          "cache-control": "no-cache",
+          "x-content-type-options": "nosniff",
+          ...(file.download || download ? { "content-disposition": `attachment; filename="${file.download ?? path.split("/").at(-1)}"` } : {}),
+        });
+        return res.end(file.data);
       }
       send(200, await route(req));
     } catch (error) {
