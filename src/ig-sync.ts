@@ -403,20 +403,20 @@ async function syncWindsor(deps: IgDeps, cfg: WindsorConfig, client: ClientStore
     const stored = new Set(ig.accountDays());
     let from = shift(today, -REFETCH_DAYS);
     for (let back = BACKFILL_DAYS; back > REFETCH_DAYS; back--) if (!stored.has(shift(today, -back))) { from = shift(today, -back); break; }
-    const days = await api.accountDays(accountId, from, yesterday);
+    const days = await api.accountDays(from, yesterday);
     for (const [date, values] of days) ig.putAccountInsights(date, "day", values);
     const asked = Math.round((Date.parse(yesterday) - Date.parse(from)) / DAY_MS) + 1;
     details.account_days = days.size;
     if (days.size < asked) notes.push(`Windsor.ai returned ${days.size} of ${asked} days asked for (${from} to ${yesterday}). The rest stay empty and are shown as missing, not as 0.`);
     for (const [span, n] of [["7d", 7], ["30d", 30]] as const) {
-      const totals = await api.uniqueTotals(accountId, shift(yesterday, -(n - 1)), yesterday);
+      const totals = await api.uniqueTotals(shift(yesterday, -(n - 1)), yesterday);
       if (totals) ig.putAccountInsights(yesterday, span, totals);
     }
 
     // Posts: the last 90 days each time, and everything from the last two years once a week.
     const fullRecently = ig.runs(60).some((r) => (r.status === "SUCCESS" || r.status === "PARTIAL") && r.details.media_window === "full" && now.getTime() - Date.parse(r.started_at) < 7 * DAY_MS);
     details.media_window = fullRecently ? "recent" : "full";
-    const media = await api.media(accountId, shift(today, -(fullRecently ? MEDIA_RECENT_DAYS : MEDIA_FULL_DAYS)), today);
+    const media = await api.media(shift(today, -(fullRecently ? MEDIA_RECENT_DAYS : MEDIA_FULL_DAYS)), today);
     const known = new Map(ig.media().map((m) => [m.id, m]));
     const items = client.listContent();
     for (const m of media) {

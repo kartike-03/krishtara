@@ -79,9 +79,10 @@ export class WindsorClient {
   }
 
   /** One read. Network errors and 5xx are retried twice; key, permission and rate-limit errors are not. */
-  async rows(fields: string[], range: { from: string; to: string } | { preset: string }, accountId?: string | null): Promise<Record<string, unknown>[]> {
+  async rows(fields: string[], range: { from: string; to: string } | { preset: string }): Promise<Record<string, unknown>[]> {
     const q = new URLSearchParams({ fields: [...new Set(fields)].join(","), ...("preset" in range ? { date_preset: range.preset } : { date_from: range.from, date_to: range.to }) });
-    if (accountId) q.set("select_accounts", accountId);
+    // Restricts the read to one Windsor.ai account when its id is configured; rows are also filtered by username.
+    if (this.c.accountId) q.set("select_accounts", this.c.accountId);
     q.set("api_key", this.c.apiKey);
     const url = `${WINDSOR_BASE}/${CONNECTOR}?${q}`;
     const f = this.o.fetch ?? fetch;
@@ -103,9 +104,10 @@ export class WindsorClient {
 
   /** Today's profile counts for the configured account, found by username when no account id is set. */
   async profile() {
-    const rows = await this.rows(PROFILE_FIELDS, { preset: "last_1dT" }, this.c.accountId);
+    const rows = await this.rows(PROFILE_FIELDS, { preset: "last_1dT" });
     const name = (r: Record<string, unknown>) => String(r.username ?? r.account_name ?? "").replace(/^@/, "").toLowerCase();
-    const mine = rows.filter((r) => name(r) === this.c.expectedUsername && (!this.c.accountId || String(r.account_id ?? this.c.accountId) === this.c.accountId));
+    // Rows are matched by username: the id Windsor.ai selects accounts by is not always the one it reports in account_id.
+    const mine = rows.filter((r) => name(r) === this.c.expectedUsername);
     if (!mine.length) {
       const seen = [...new Set(rows.map(name).filter(Boolean))];
       throw new IgApiError("permission", seen.length
@@ -114,14 +116,22 @@ export class WindsorClient {
     }
     const r = mine[0]!;
     return {
-      account_id: String(r.account_id ?? this.c.accountId ?? ""), username: name(r), name: r.name == null ? null : String(r.name),
+      account_id: String(r.account_id ?? ""), username: name(r), name: r.name == null ? null : String(r.name),
       followers_count: numberOrNull(r.followers_count), follows_count: numberOrNull(r.follows_count), media_count: numberOrNull(r.media_count),
     };
   }
 
+  /** Only rows for the expected account. Rows without a username are kept only when an account id restricts the read. */
+  private own(rows: Record<string, unknown>[]) {
+    return rows.filter((r) => {
+      const n = String(r.username ?? "").replace(/^@/, "").toLowerCase();
+      return n ? n === this.c.expectedUsername : !!this.c.accountId;
+    });
+  }
+
   /** Account metrics per day. A day Windsor does not return is left out, so it shows as missing. */
-  async accountDays(accountId: string, from: string, to: string) {
-    const rows = await this.rows(["date", ...Object.keys(ACCOUNT_FIELDS)], { from, to }, accountId);
+  async accountDays(from: string, to: string) {
+    const rows = this.own(await this.rows(["date", "username", ...Object.keys(ACCOUNT_FIELDS)], { from, to }));
     const days = new Map<string, Record<string, number | null>>();
     for (const r of rows) {
       const date = String(r.date ?? "").slice(0, 10);
@@ -134,15 +144,15 @@ export class WindsorClient {
   }
 
   /** Reach and accounts engaged over a period, asked without a date breakdown so each account counts once. */
-  async uniqueTotals(accountId: string, from: string, to: string) {
-    const rows = await this.rows(["account_id", ...UNIQUE_FIELDS], { from, to }, accountId);
+  async uniqueTotals(from: string, to: string) {
+    const rows = this.own(await this.rows(["username", ...UNIQUE_FIELDS], { from, to }));
     if (rows.length !== 1) return null; // more than one row would mean Windsor split it: not a true total
     return Object.fromEntries(UNIQUE_FIELDS.map((f) => [f, numberOrNull(rows[0]![f])])) as Record<(typeof UNIQUE_FIELDS)[number], number | null>;
   }
 
   /** Posts published in the range (Windsor selects media by publish date), with their lifetime insights. */
-  async media(accountId: string, from: string, to: string) {
-    const rows = await this.rows([...MEDIA_INFO_FIELDS, ...Object.keys(MEDIA_INSIGHT_FIELDS)], { from, to }, accountId);
+  async media(from: string, to: string) {
+    const rows = this.own(await this.rows(["username", ...MEDIA_INFO_FIELDS, ...Object.keys(MEDIA_INSIGHT_FIELDS)], { from, to }));
     const byId = new Map<string, WindsorMedia>();
     for (const r of rows) {
       const m = toMedia(r);

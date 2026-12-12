@@ -28,16 +28,20 @@ function fakeWindsor(over: Partial<Record<"profile" | "days" | "totals" | "media
       for (let d = Date.parse(q.get("date_from")!); d <= Date.parse(q.get("date_to")!); d += 86_400_000) {
         const date = new Date(d).toISOString().slice(0, 10);
         if (date === day(-5)) continue; // Windsor leaves this day out entirely
+        out.push({ date, username: "kishtara_co", reach: 999, views: 999, likes: 999 }, { date, username: "other_brand", reach: 999, views: 999, likes: 999 });
+        out.pop(); out.pop();
         out.push(date === day(-4)
-          ? { date, reach: null, views: "", accounts_engaged: 0, total_interactions: 0, likes: 0, comments: 0, shares: 0, saves: 0, reposts: 0, replies: 0, profile_links_taps: 0 }
-          : { date, reach: 50, views: 120, accounts_engaged: 6, total_interactions: 9, likes: 5, comments: 1, shares: 1, saves: 2, reposts: 0, replies: 0, profile_links_taps: 1 });
+          ? { date, username: "kishtara_co", reach: null, views: "", accounts_engaged: 0, total_interactions: 0, likes: 0, comments: 0, shares: 0, saves: 0, reposts: 0, replies: 0, profile_links_taps: 0 }
+          : { date, username: "kishtara_co", reach: 50, views: 120, accounts_engaged: 6, total_interactions: 9, likes: 5, comments: 1, shares: 1, saves: 2, reposts: 0, replies: 0, profile_links_taps: 1 });
       }
+      out.push({ date: day(-1), username: "other_brand", reach: 777, views: 777, likes: 777 }); // another account on the same Windsor.ai login
       return json({ data: out });
     },
-    totals: () => json({ data: [{ account_id: ACCOUNT, reach: 210, accounts_engaged: 30 }] }),
+    totals: () => json({ data: [{ username: "kishtara_co", reach: 210, accounts_engaged: 30 }, { username: "other_brand", reach: 5, accounts_engaged: 1 }] }),
     media: () => json({ data: [
-      { media_id: "8001", timestamp: `${day(-3)}T09:00:00+0000`, media_type: "CAROUSEL_ALBUM", media_product_type: "FEED", media_caption: "Your AI marketing needs an org chart", media_permalink: "https://www.instagram.com/p/XYZ123/", media_shortcode: "XYZ123", media_thumbnail_url: "", media_url: "https://scontent.cdninstagram.com/x.jpg", media_like_count: 12, media_comments_count: 3, media_reach: 300, media_views: 700, media_saved: 30, media_shares: 9, media_reposts: 0, media_follows: 4, media_profile_visits: 20, media_profile_activity: 2, media_engagement: 54, media_reel_avg_watch_time: null, media_reel_total_watch_time: null, media_reel_skip_rate: null, media_reel_total_interactions: null },
-      { media_id: "8002", timestamp: `${day(-2)}T09:00:00+0000`, media_type: "VIDEO", media_product_type: "REELS", media_caption: "Stop giving one AI chat every job", media_permalink: "https://www.instagram.com/reel/RRR999/", media_shortcode: "RRR999", media_thumbnail_url: "https://evil.example.com/t.jpg", media_like_count: 40, media_comments_count: 2, media_reach: 1500, media_views: 4000, media_saved: 5, media_shares: 3, media_reposts: 1, media_follows: null, media_profile_visits: null, media_profile_activity: null, media_engagement: 50, media_reel_avg_watch_time: 3600, media_reel_total_watch_time: 900000, media_reel_skip_rate: 41.5, media_reel_total_interactions: 49 },
+      { username: "other_brand", media_id: "7777", timestamp: `${day(-3)}T09:00:00+0000`, media_type: "IMAGE", media_reach: 5 },
+      { username: "kishtara_co", media_id: "8001", timestamp: `${day(-3)}T09:00:00+0000`, media_type: "CAROUSEL_ALBUM", media_product_type: "FEED", media_caption: "Your AI marketing needs an org chart", media_permalink: "https://www.instagram.com/p/XYZ123/", media_shortcode: "XYZ123", media_thumbnail_url: "", media_url: "https://scontent.cdninstagram.com/x.jpg", media_like_count: 12, media_comments_count: 3, media_reach: 300, media_views: 700, media_saved: 30, media_shares: 9, media_reposts: 0, media_follows: 4, media_profile_visits: 20, media_profile_activity: 2, media_engagement: 54, media_reel_avg_watch_time: null, media_reel_total_watch_time: null, media_reel_skip_rate: null, media_reel_total_interactions: null },
+      { username: "kishtara_co", media_id: "8002", timestamp: `${day(-2)}T09:00:00+0000`, media_type: "VIDEO", media_product_type: "REELS", media_caption: "Stop giving one AI chat every job", media_permalink: "https://www.instagram.com/reel/RRR999/", media_shortcode: "RRR999", media_thumbnail_url: "https://evil.example.com/t.jpg", media_like_count: 40, media_comments_count: 2, media_reach: 1500, media_views: 4000, media_saved: 5, media_shares: 3, media_reposts: 1, media_follows: null, media_profile_visits: null, media_profile_activity: null, media_engagement: 50, media_reel_avg_watch_time: 3600, media_reel_total_watch_time: 900000, media_reel_skip_rate: 41.5, media_reel_total_interactions: 49 },
     ] }),
     image: () => new Response(Buffer.from([0xff, 0xd8, 0xff, 0xd9]), { headers: { "content-type": "image/jpeg" } }),
   };
@@ -91,9 +95,11 @@ test("first sync: finds @kishtara_co, stores followers, daily insights and posts
   assert.equal(conn.baseline_date, day());
   assert.equal(conn.token, null, "no token is stored for Windsor.ai");
 
-  // The profile is found by username first, then every request is limited to that account.
-  assert.equal(s.w.requests[0]!.get("select_accounts"), null);
-  assert.ok(s.w.requests.slice(1).every((q) => q.get("select_accounts") === ACCOUNT));
+  // Without a configured account id, no account filter is sent and rows are kept by username only.
+  assert.ok(s.w.requests.every((q) => q.get("select_accounts") === null));
+  assert.ok(s.w.requests.every((q) => q.get("fields")!.split(",").includes("username")));
+  assert.equal(s.client.instagram().media().length, 2, "another account's post is ignored");
+  assert.equal(s.client.instagram().accountInsights("day", day(-1), day(-1)).find((r) => r.metric === "reach")!.value, 50, "another account's day is ignored");
   assert.ok(s.w.requests.every((q) => !q.get("fields")!.includes("impressions")), "retired metrics are not asked for");
 
   assert.deepEqual(s.client.followers().map((f) => ({ ...f })), [{ date: day(), count: 42, source: "instagram" }]);
@@ -226,6 +232,13 @@ test("only @kishtara_co is accepted, and a changed account cannot mix into the h
   const none = setup({ profile: () => json({ data: [] }) });
   assert.match((await syncInstagram(none.deps, none.client, "manual")).message, /returned no Instagram account/);
   none.cleanup();
+});
+
+test("a configured Windsor.ai account id restricts every request", async () => {
+  const s = setup({}, {}, { accountId: "17841480800944273" });
+  assert.equal((await syncInstagram(s.deps, s.client, "manual")).status, "SUCCESS");
+  assert.ok(s.w.requests.every((q) => q.get("select_accounts") === "17841480800944273"));
+  s.cleanup();
 });
 
 test("Meta's sign-in is not offered while Windsor.ai is the source", () => {
