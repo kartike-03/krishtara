@@ -5,12 +5,16 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>KISHTARA Marketing OS</title>
 <style>
+@font-face { font-family: "Playfair Display"; src: url(/brand/playfair-display-latin-600-normal.woff2) format("woff2"); font-weight: 600; font-display: swap; }
+@font-face { font-family: Inter; src: url(/brand/inter-latin-400-normal.woff2) format("woff2"); font-weight: 400; font-display: swap; }
+@font-face { font-family: Inter; src: url(/brand/inter-latin-600-normal.woff2) format("woff2"); font-weight: 600; font-display: swap; }
+/* KISHTARA's Brand Brain: deep burgundy #3A0E0F, warm ivory #FFF7F5, burgundy accent #641717, charcoal #1A1A1A. */
 :root { color-scheme: light dark;
-  --bg: light-dark(#f5f6f4, #121614); --panel: light-dark(#fff, #1a201d); --line: light-dark(#dbe0dc, #2e3833);
-  --ink: light-dark(#17201b, #e6ece8); --soft: light-dark(#59665f, #9aa8a0); --accent: light-dark(#0f6b4a, #5cc79a);
-  --on-accent: light-dark(#fff, #0d1a14); --warn: light-dark(#8a5300, #eab464); --bad: light-dark(#a8322a, #f08a80); }
+  --bg: light-dark(#FFF7F5, #1A1A1A); --panel: light-dark(#fff, #231c1c); --line: light-dark(#ecdcd8, #3a2c2c);
+  --ink: light-dark(#1A1A1A, #FFF7F5); --soft: light-dark(#6e5f5c, #b9aaa7); --accent: light-dark(#641717, #FFF7F5);
+  --on-accent: light-dark(#FFF7F5, #3A0E0F); --warn: light-dark(#8a5300, #eab464); --bad: light-dark(#a8322a, #f08a80); }
 * { box-sizing: border-box; }
-body { margin: 0; background: var(--bg); color: var(--ink); font: 15px/1.55 system-ui, sans-serif; display: grid; grid-template-columns: 220px 1fr; min-height: 100vh; }
+body { margin: 0; background: var(--bg); color: var(--ink); font: 15px/1.55 Inter, system-ui, sans-serif; display: grid; grid-template-columns: 220px 1fr; min-height: 100vh; }
 button, input, textarea, select { font: inherit; color: inherit; }
 button { cursor: pointer; border: 1px solid var(--line); background: var(--panel); border-radius: 6px; padding: 7px 14px; }
 button.primary { background: var(--accent); color: var(--on-accent); border-color: transparent; font-weight: 600; }
@@ -25,7 +29,7 @@ nav { display: flex; flex-direction: column; gap: 2px; }
 nav button { border: 0; background: none; text-align: left; display: flex; justify-content: space-between; padding: 7px 10px; }
 nav button[aria-current=page] { background: var(--panel); color: var(--accent); font-weight: 600; }
 main { padding: 24px 28px 48px; max-width: 980px; width: 100%; min-width: 0; }
-h1 { font-size: 22px; margin: 0 0 16px; text-wrap: balance; }
+h1 { font: 600 28px/1.2 "Playfair Display", Georgia, serif; margin: 0 0 16px; text-wrap: balance; }
 .row { display: flex; gap: 10px; align-items: flex-end; flex-wrap: wrap; }
 .row label { margin: 0; }
 .row > .grow { flex: 1; min-width: 180px; }
@@ -40,7 +44,25 @@ h1 { font-size: 22px; margin: 0 0 16px; text-wrap: balance; }
 .grid .card { margin: 0; }
 .grid b { display: block; font-size: 22px; font-variant-numeric: tabular-nums; }
 td.num { text-align: right; font-variant-numeric: tabular-nums; }
-h2 { font-size: 17px; margin: 24px 0 8px; }
+h2 { font: 600 21px/1.3 "Playfair Display", Georgia, serif; margin: 28px 0 10px; }
+aside .brand { display: flex; gap: 10px; align-items: center; }
+aside .brand img { width: 38px; height: 38px; display: block; }
+.kpis { grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); }
+.kpi small { display: block; margin-top: 4px; font-size: 12px; line-height: 1.35; }
+.meter { height: 10px; background: var(--line); border-radius: 5px; overflow: hidden; margin: 4px 0 12px; }
+.meter i { display: block; height: 100%; background: var(--accent); border-radius: 5px; min-width: 2px; }
+.chartwrap { position: relative; margin: 12px 0; }
+.chart { width: 100%; height: auto; display: block; }
+.tip { position: absolute; top: 0; background: var(--ink); color: var(--bg); font-size: 12px; padding: 4px 8px; border-radius: 4px; pointer-events: none; white-space: nowrap; }
+.avatar { width: 52px; height: 52px; border-radius: 50%; object-fit: cover; flex: none; }
+.avatar.empty { background: var(--line); display: inline-block; }
+.ig .grid { margin-top: 12px; }
+table.content tr[tabindex] { cursor: pointer; }
+table.content tr.open td { background: var(--bg); }
+table.content td.cap { min-width: 200px; max-width: 280px; }
+.thumb { width: 48px; height: 48px; object-fit: cover; display: block; border-radius: 3px; }
+.thumb.big { width: 160px; height: 160px; }
+select[multiple] { min-height: 120px; }
 .card > .row { margin-top: 12px; }
 [hidden] { display: none !important; }
 .preview { width: 100%; border: 0; display: block; margin: 8px 0; }
@@ -49,7 +71,7 @@ label.check { font-weight: 400; margin: 4px 0; }
 .tag.FAILED, .tag.BLOCKED, .tag.REJECTED { color: var(--bad); }
 .md { overflow-wrap: anywhere; }
 .md h3 { font-size: 16px; margin: 16px 0 6px; }
-.md pre, .md .scroll { overflow-x: auto; }
+.md pre, .md .scroll, .scroll { overflow-x: auto; max-width: 100%; }
 table { border-collapse: collapse; font-size: 14px; }
 th, td { border: 1px solid var(--line); padding: 5px 9px; text-align: left; vertical-align: top; }
 label { display: block; font-weight: 600; margin: 0 0 14px; }
@@ -72,7 +94,7 @@ a.button { display: inline-block; border: 1px solid var(--line); background: var
 </head>
 <body>
 <aside>
-  <div><strong>KISHTARA</strong><br><small>Marketing OS</small></div>
+  <div class="brand"><img src="/brand/logo-mark.png" alt=""><div><strong>KISHTARA</strong><br><small>Marketing OS</small></div></div>
   <label id="client-label" hidden>Client<select id="client"></select></label>
   <nav id="nav"></nav>
   <small id="engine"></small>
@@ -133,7 +155,7 @@ function markdown(text) {
   return out;
 }
 
-const VIEWS = { instagram: "Instagram", studio: "Visual Studio", growth: "Growth", cmo: "CMO", tasks: "Tasks", approvals: "Approvals", campaigns: "Campaigns", brain: "Brand Brain", activity: "Activity" };
+const VIEWS = { instagram: "Instagram", studio: "Visual Studio", growth: "Growth Intelligence", cmo: "CMO", tasks: "Tasks", approvals: "Approvals", campaigns: "Campaigns", brain: "Brand Brain", activity: "Activity" };
 let meta, state, clientId, view = "instagram", projectId = null, lastDrawn = "";
 const studio = { item: null, set: null, slide: 0 };
 const opened = new Set(), notes = {};
@@ -146,6 +168,7 @@ function details(id, summary, ...kids) {
 }
 
 function drawNav() {
+  if (view === "growth" && state && !state.growth) refresh(true).catch((e) => toast(e.message));
   const waiting = state && state.approvals.filter((a) => a.status === "PENDING").length + state.instagram.items.filter((i) => i.status === "AWAITING_APPROVAL").length + state.studio.sets.filter((s) => s.status === "READY").length;
   $("nav").replaceChildren(...Object.entries(VIEWS).map(([id, name]) =>
     h("button", { onclick: () => { view = id; draw(true); }, "aria-current": view === id ? "page" : "false" }, name, id === "approvals" && waiting ? h("span", { className: "tag PENDING" }, waiting) : null)));
@@ -222,6 +245,244 @@ function contentActions(i) {
 const contentCard = (i) => details(i.id, h("span", null, h("strong", null, `${prettyDay(i.date)}, ${i.kind === "REEL" ? "Reel" : "Post"}`), " ", tag(i.status), h("br"), i.plan.topic, h("span", { className: "soft" }, ` · ${i.plan.pillar} · for ${i.plan.goal}`)), contentBody(i), contentActions(i));
 function table(heads, rows) {
   return h("div", { className: "scroll" }, h("table", null, h("tr", null, heads.map((t) => h("th", null, t))), rows.map((r) => h("tr", null, r.map((c) => h("td", { className: typeof c === "number" ? "num" : "" }, c == null ? "n/a" : typeof c === "number" ? c.toLocaleString() : c))))));
+}
+
+// ---------- Growth Intelligence ----------
+let growthQuery = { range: "30" }, growthChart = "daily", contentSort = "best", contentFilter = "all", openMedia = null, mediaInfo = null, mediaMetric = "reach";
+const num = (v, suffix = "") => (v == null ? "–" : Number(v).toLocaleString() + suffix);
+const signedNum = (v) => (v == null ? "–" : (v > 0 ? "+" : "") + Number(v).toLocaleString());
+const SVGNS = "http://www.w3.org/2000/svg";
+function svg(tag, attrs, ...kids) {
+  const el = document.createElementNS(SVGNS, tag);
+  for (const [k, v] of Object.entries(attrs ?? {})) el.setAttribute(k, v);
+  el.append(...kids.flat().filter((k) => k != null && k !== false));
+  return el;
+}
+const niceStep = (span) => { const raw = span / 4, mag = 10 ** Math.floor(Math.log10(raw || 1)); return [1, 2, 5, 10].map((m) => m * mag).find((s) => s >= raw) ?? mag * 10; };
+/** One series, one colour: a line for levels, bars for changes. Hover shows the value; the table view carries every number. */
+function chart(points, { kind = "line", label, unit = "" }) {
+  if (points.length < (kind === "line" ? 2 : 1)) return h("p", { className: "soft" }, kind === "line" ? "A chart needs at least two data points. They build up with each daily sync." : "No changes to show yet.");
+  const W = 640, H = 210, L = 52, R = 16, T = 26, B = 26;
+  const ys = points.map((p) => p.y);
+  let lo = kind === "bar" ? Math.min(0, ...ys) : Math.min(...ys), hi = kind === "bar" ? Math.max(0, ...ys) : Math.max(...ys);
+  if (lo === hi) { lo -= 1; hi += 1; }
+  const step = niceStep(hi - lo); lo = Math.floor(lo / step) * step; hi = Math.ceil(hi / step) * step;
+  const x = (i) => L + (points.length === 1 ? (W - L - R) / 2 : (i * (W - L - R)) / (points.length - 1));
+  const band = (W - L - R) / points.length, bx = (i) => L + band * i + band / 2;
+  const y = (v) => T + ((hi - v) * (H - T - B)) / (hi - lo);
+  const ticks = []; for (let v = lo; v <= hi + step / 2; v += step) ticks.push(v);
+  const fmt = (v) => (Math.abs(v) >= 10000 ? (v / 1000).toLocaleString() + "K" : v.toLocaleString());
+  const kids = [
+    ...ticks.map((v) => [svg("line", { x1: L, x2: W - R, y1: y(v), y2: y(v), style: "stroke:var(--line);stroke-width:1" }), svg("text", { x: L - 8, y: y(v) + 4, "text-anchor": "end", style: "fill:var(--soft);font-size:11px" }, fmt(v))]),
+    ...[0, points.length - 1].filter((v, i, a) => a.indexOf(v) === i).map((i) => svg("text", { x: kind === "bar" ? bx(i) : x(i), y: H - 6, "text-anchor": i === 0 && points.length > 1 ? "start" : "end", style: "fill:var(--soft);font-size:11px" }, points[i].x)),
+  ];
+  if (kind === "line") {
+    kids.push(svg("path", { d: points.map((p, i) => `${i ? "L" : "M"}${x(i)},${y(p.y)}`).join(""), style: "fill:none;stroke:var(--accent);stroke-width:2;stroke-linejoin:round;stroke-linecap:round" }));
+    const last = points.at(-1);
+    kids.push(svg("circle", { cx: x(points.length - 1), cy: y(last.y), r: 4, style: "fill:var(--accent);stroke:var(--panel);stroke-width:2" }));
+    kids.push(svg("text", { x: x(points.length - 1) - 8, y: y(last.y) - 10, "text-anchor": "end", style: "fill:var(--ink);font-size:12px;font-weight:600" }, last.y.toLocaleString() + unit));
+  } else {
+    const w = Math.min(24, band * 0.6), base = y(0);
+    points.forEach((p, i) => {
+      const top = Math.min(y(p.y), base), hgt = Math.max(1, Math.abs(y(p.y) - base)), r = Math.min(4, hgt), left = bx(i) - w / 2;
+      const d = p.y >= 0 ? `M${left},${base}V${top + r}q0,-${r} ${r},-${r}h${w - 2 * r}q${r},0 ${r},${r}V${base}Z` : `M${left},${base}V${top + hgt - r}q0,${r} ${r},${r}h${w - 2 * r}q${r},0 ${r},-${r}V${base}Z`;
+      kids.push(svg("path", { d, style: "fill:var(--accent)" }));
+    });
+    kids.push(svg("line", { x1: L, x2: W - R, y1: base, y2: base, style: "stroke:var(--soft);stroke-width:1" }));
+  }
+  const cross = svg("line", { y1: T, y2: H - B, style: "stroke:var(--soft);stroke-width:1;display:none" });
+  const tip = h("div", { className: "tip", hidden: true });
+  const plot = svg("svg", { viewBox: `0 0 ${W} ${H}`, role: "img", "aria-label": `${label}: ${points.length} points, latest ${points.at(-1).y}${unit}`, class: "chart" }, ...kids, cross);
+  plot.addEventListener("mousemove", (e) => {
+    const box = plot.getBoundingClientRect(), px = ((e.clientX - box.left) / box.width) * W;
+    const i = Math.max(0, Math.min(points.length - 1, kind === "bar" ? Math.floor((px - L) / band) : Math.round(((px - L) / (W - L - R)) * (points.length - 1))));
+    const cx = kind === "bar" ? bx(i) : x(i);
+    cross.setAttribute("x1", cx); cross.setAttribute("x2", cx); cross.style.display = "";
+    tip.hidden = false; tip.textContent = `${points[i].x}: ${points[i].y.toLocaleString()}${unit}${points[i].note ? " · " + points[i].note : ""}`;
+    tip.style.left = `${Math.min(box.width - 180, Math.max(0, (cx / W) * box.width - 60))}px`;
+  });
+  plot.addEventListener("mouseleave", () => { cross.style.display = "none"; tip.hidden = true; });
+  return h("div", { className: "chartwrap" }, plot, tip,
+    h("details", null, h("summary", { className: "soft" }, "Show as a table"), table(["", label], points.map((p) => [p.x, p.y]))));
+}
+
+function connectionCard(c) {
+  const connected = c.status === "CONNECTED";
+  const doit = (action) => attempt(async () => {
+    const res = await api(`clients/${clientId}/instagram`, "POST", { action });
+    if (action === "connect") { location.href = res.url; return; }
+    await refresh(true);
+  });
+  const facts = [
+    ["Account", c.username ? `@${c.username}` : "–"], ["Account type", c.account_type ?? "–"], ["Followers", num(c.followers)],
+    ["Last successful sync", c.last_sync ? when(c.last_sync) : "Never"], ["Access", c.token ? `Valid for ${c.token.days_left} more day(s), renewed automatically` : connected ? "–" : "No token stored"],
+    ["History starts", c.baseline_date ?? "At the first connection"],
+  ];
+  return h("section", { className: "card ig" },
+    h("div", { className: "row", style: "align-items:center" },
+      c.has_picture ? h("img", { className: "avatar", src: `/ig-media/${clientId}/profile.jpg`, alt: "" }) : h("span", { className: "avatar empty" }),
+      h("div", { className: "grow" }, h("strong", null, "Instagram"), " ", tag(c.status), c.syncing ? h("span", { className: "soft", role: "status" }, " · syncing…") : null,
+        h("br"), h("span", { className: "soft" }, connected ? `Connected as @${c.username}` : c.expected_username ? `For @${c.expected_username}` : "Not connected")),
+      !connected && h("button", { className: "primary", disabled: !c.setup.ready, onclick: doit("connect") }, c.status === "EXPIRED" ? "Reconnect Instagram" : "Connect Instagram"),
+      connected && h("button", { className: "primary", disabled: c.syncing, onclick: doit("sync") }, "Sync now")),
+    !c.setup.ready && h("div", { className: "error" }, h("p", null, "Before connecting:"), h("ul", null, c.setup.problems.map((p) => h("li", null, p))), h("p", { className: "soft" }, "The README section “Connect Instagram” has every step.")),
+    c.last_error && h("p", { className: "error" }, c.last_error),
+    c.missing_scopes.length > 0 && h("p", { className: "error" }, `Instagram did not grant: ${c.missing_scopes.join(", ")}. Some numbers will be missing until you reconnect and allow them.`),
+    c.rate_limited_until && h("p", { className: "soft" }, `Waiting for Meta's rate limit until ${when(c.rate_limited_until)}.`),
+    c.status !== "DISCONNECTED" && h("div", { className: "grid" }, facts.map(([k, v]) => h("div", null, h("span", { className: "soft" }, k), h("br"), h("strong", null, v)))),
+    c.unsupported.length > 0 && h("p", { className: "soft" }, "Not provided by Instagram for this account: " + c.unsupported.join(", ") + "."),
+    c.runs.length > 0 && details("syncruns", h("span", { className: "soft" }, "Sync history"), table(["Started", "Trigger", "Status", "Calls", "Notes"], c.runs.map((r) => [when(r.started_at), r.trigger, label(r.status), r.calls, r.error ?? (r.details.notes ?? []).join(" ")]))),
+    c.status !== "DISCONNECTED" && details("disconnect", h("span", { className: "soft" }, "Disconnect Instagram"),
+      h("p", null, "Removes KISHTARA's access token. The numbers already synced stay, because they are your history. To remove the app's access on Instagram's side too, go to Instagram → Settings → Apps and websites."),
+      h("button", { onclick: doit("disconnect") }, "Disconnect")));
+}
+
+function rangeBar(g) {
+  const set = (q) => attempt(async () => { growthQuery = q; await refresh(true); });
+  return h("div", { className: "row card", style: "align-items:flex-end" },
+    ["7", "30", "90"].map((r) => h("button", { className: growthQuery.range === r ? "primary" : "", onclick: set({ range: r }) }, `Last ${r} days`)),
+    field("From", "gsince", { type: "date", value: g.range.start, defaultValue: g.range.start, max: today() }),
+    field("To", "guntil", { type: "date", value: g.range.end, defaultValue: g.range.end, max: today() }),
+    h("button", { className: growthQuery.range === "custom" ? "primary" : "", onclick: attempt(async () => set({ range: "custom", since: $("gsince").value, until: $("guntil").value })()) }, "Apply dates"),
+    h("p", { className: "soft", style: "flex-basis:100%;margin:0" }, g.available_from ? `Daily account insights are stored from ${g.available_from}.` : "No account insights are stored yet."));
+}
+
+function kpiSection(g) {
+  const f = g.followers, k = g.kpis, tile = (name, value, note, kind = "observed") =>
+    h("div", { className: "card kpi" }, h("span", { className: "soft" }, name), h("b", null, value), h("small", { className: "soft" }, note ?? (kind === "calculated" ? "Calculated" : "From Instagram")));
+  const item = (key) => k.items.find((i) => i.key === key);
+  const from = (key) => { const i = item(key); return tile(i.label, num(i.value), i.note); };
+  return [h("h2", null, "Key numbers"),
+    h("div", { className: "grid kpis" },
+      tile("Followers now", num(f.current?.count), f.current ? `${f.current.source === "instagram" ? "From Instagram" : "Entered by you"}, ${f.current.date}` : "Not recorded yet"),
+      tile("Follower growth", f.net_change == null ? "–" : `${signedNum(f.net_change)}${f.percent_change == null ? "" : ` (${f.percent_change}%)`}`, f.period ? `${f.period.from} to ${f.period.to}` : "Needs two snapshots in this range", "calculated"),
+      from("reach"), from("views"), from("accounts_engaged"), from("total_interactions"),
+      tile("Engagement rate", num(k.engagement_rate.value, "%"), k.engagement_rate.formula, "calculated"),
+      from("saves"), from("shares"), from("comments"), from("likes"),
+      tile("Reels: average views", g.reels.published ? num(g.reels.average_views) : "–", g.reels.published ? `${g.reels.published} Reel(s) in range · ${num(g.reels.average_watch_seconds, " s")} average watch · ${num(g.reels.engagement_rate, "%")} engagement` : "No Reels with insights in this range")),
+    k.notes.map((n) => h("p", { className: "soft" }, n))];
+}
+
+function followerSection(g) {
+  const f = g.followers;
+  const bar = (target, pctv) => h("div", null, h("div", { className: "row", style: "justify-content:space-between" }, h("span", null, `${num(f.current?.count ?? 0)} of ${target.toLocaleString()}`), h("span", { className: "soft" }, `${pctv ?? 0}%`)),
+    h("div", { className: "meter", role: "progressbar", "aria-valuemin": 0, "aria-valuemax": target, "aria-valuenow": f.current?.count ?? 0 }, h("i", { style: `width:${Math.min(100, pctv ?? 0)}%` })));
+  const views = { daily: "Followers by day", weekly: "Change by week", monthly: "Change by month" };
+  const shown = growthChart === "daily" ? chart(f.snapshots.map((s) => ({ x: s.date, y: s.count, note: s.source === "manual" ? "entered by you" : "" })), { label: "Followers" })
+    : chart(f[growthChart].map((p) => ({ x: growthChart === "weekly" ? `Week of ${p.period}` : p.period, y: p.change })), { kind: "bar", label: "Follower change" });
+  return [h("h2", null, "Follower growth: 10,000 to 15,000"),
+    h("div", { className: "card" }, bar(10000, f.progress_percent), bar(15000, f.progress_max_percent),
+      h("div", { className: "row", style: "margin-top:12px" }, Object.entries(views).map(([k, name]) => h("button", { className: growthChart === k ? "primary" : "", onclick: () => { growthChart = k; draw(true); } }, name))),
+      shown,
+      h("p", null, h("strong", null, "Projection: "), f.projection.message),
+      f.notes.map((n) => h("p", { className: "soft" }, n)))];
+}
+
+function contentSection(g) {
+  const sorters = { best: (a, b) => (b.score.normalized ?? -1) - (a.score.normalized ?? -1), worst: (a, b) => (a.score.normalized ?? 999) - (b.score.normalized ?? 999), reach: (a, b) => (b.metrics.reach ?? -1) - (a.metrics.reach ?? -1), newest: (a, b) => b.timestamp.localeCompare(a.timestamp), oldest: (a, b) => a.timestamp.localeCompare(b.timestamp) };
+  const rows = g.content.filter((r) => contentFilter === "all" || r.format === contentFilter).sort(sorters[contentSort]);
+  const pick = (id) => attempt(async () => { openMedia = openMedia === id ? null : id; mediaInfo = openMedia ? await api(`clients/${clientId}/instagram-media/${id}`) : null; mediaMetric = "reach"; draw(true); });
+  return [h("h2", null, "Content performance"),
+    !g.content.length ? h("p", { className: "soft" }, "Posts, carousels and Reels appear here after the first sync.") : [
+      h("div", { className: "row" },
+        h("label", null, "Sort", h("select", { onchange: (e) => { contentSort = e.target.value; draw(true); } }, Object.entries({ best: "Best (normalised score)", worst: "Lowest (normalised score)", reach: "Most reach (absolute)", newest: "Newest", oldest: "Oldest" }).map(([k, v]) => h("option", { value: k, selected: k === contentSort }, v)))),
+        h("label", null, "Show", h("select", { onchange: (e) => { contentFilter = e.target.value; draw(true); } }, Object.entries({ all: "Everything", Reel: "Reels", Carousel: "Carousels", Post: "Posts" }).map(([k, v]) => h("option", { value: k, selected: k === contentFilter }, v))))),
+      h("div", { className: "scroll" }, h("table", { className: "content" },
+        h("tr", null, ["", "Caption", "Type", "Published", "Reach", "Views", "Likes", "Comments", "Shares", "Saves", "Interactions", "Engagement", "Normalised score", "Absolute score"].map((t) => h("th", null, t))),
+        rows.map((r) => h("tr", { className: openMedia === r.id ? "open" : "", onclick: pick(r.id), tabIndex: 0, onkeydown: (e) => e.key === "Enter" && pick(r.id)() },
+          h("td", null, r.thumb ? h("img", { className: "thumb", src: `/ig-media/${clientId}/${r.id.replace(/\D/g, "")}.jpg`, alt: "" }) : null),
+          h("td", { className: "cap" }, r.caption.slice(0, 90) || "(no caption)"), h("td", null, r.format), h("td", null, prettyDay(r.date)),
+          ...[r.metrics.reach, r.metrics.views, r.metrics.likes, r.metrics.comments, r.metrics.shares, r.metrics.saves, r.metrics.interactions].map((v) => h("td", { className: "num" }, num(v))),
+          h("td", { className: "num" }, num(r.rates.engagement_rate, "%")), h("td", { className: "num", title: r.score.note ?? "" }, r.score.normalized ?? "–"), h("td", { className: "num" }, r.score.absolute ?? "–"))))),
+      mediaInfo && mediaPanel(mediaInfo)],
+    details("scoring", h("span", { className: "soft" }, "How the scores are calculated"), h("p", null, g.scoring.normalized), h("p", null, g.scoring.absolute)),
+    g.formats.length > 0 && [h("h3", null, "Formats in this range"), table(["Format", "Pieces", "Avg reach", "Avg views", "Engagement %", "Save %", "Share %", "Avg score"], g.formats.map((f) => [f.format, f.items, f.average_reach, f.average_views, f.engagement_rate, f.save_rate, f.share_rate, f.average_normalized_score]))]];
+}
+
+function mediaPanel(m) {
+  const metrics = Object.keys(m.history).filter((k) => m.history[k].length);
+  return h("div", { className: "card" },
+    h("div", { className: "row", style: "align-items:flex-start" },
+      m.thumb && h("img", { className: "thumb big", src: `/ig-media/${clientId}/${m.id.replace(/\D/g, "")}.jpg`, alt: "" }),
+      h("div", { className: "grow" }, h("p", null, h("strong", null, `${m.format}, ${prettyDay(m.date)}`), m.topic ? ` · ${m.topic}` : "", m.permalink ? [" · ", h("a", { href: m.permalink, target: "_blank", rel: "noreferrer" }, "Open on Instagram")] : null),
+        h("p", { className: "md" }, m.caption || "(no caption)"),
+        h("p", null, `Normalised score: ${m.score.normalized ?? "–"} · Absolute score: ${m.score.absolute ?? "–"}`), m.score.note && h("p", { className: "soft" }, m.score.note))),
+    m.score.parts.length > 0 && table(["Part", "Value", "Percentile among your content", "Weight"], m.score.parts.map((p) => [p.label, p.value == null ? "not available" : p.key === "watch" ? `${p.value} s` : `${p.value}%`, p.percentile ?? "–", p.weight ? p.weight + "%" : "left out"])),
+    metrics.length ? [h("div", { className: "row", style: "margin-top:12px" }, h("label", null, "Metric over time", h("select", { onchange: (e) => { mediaMetric = e.target.value; draw(true); } }, metrics.map((k) => h("option", { value: k, selected: k === mediaMetric }, label(k)))))),
+      chart(m.history[metrics.includes(mediaMetric) ? mediaMetric : metrics[0]].map((p) => ({ x: p.date, y: p.value })), { label: label(metrics.includes(mediaMetric) ? mediaMetric : metrics[0]) }),
+      h("p", { className: "soft" }, "Each point is the lifetime total Instagram reported at that day's sync.")] : h("p", { className: "soft" }, "No insights for this piece yet."));
+}
+
+function reportSection() {
+  const running = state.projects.find((p) => p.title.startsWith("Instagram report ") && p.status === "RUNNING");
+  const lastRun = state.projects.find((p) => p.title.startsWith("Instagram report "));
+  const end = plusDays(today(), -1), start = plusDays(end, -6);
+  const act = (r, body) => attempt(async () => { await api(`clients/${clientId}/growth-reports/${r.id}`, "POST", body); await refresh(true); });
+  return [h("h2", null, "Weekly growth report"),
+    h("div", { className: "card" },
+      h("div", { className: "row" }, field("From", "rstart", { type: "date", value: start, defaultValue: start, max: today() }), field("To", "rend", { type: "date", value: end, defaultValue: end, max: today() }),
+        h("button", { className: "primary", disabled: !!running, onclick: attempt(async () => { await api(`clients/${clientId}/growth-reports`, "POST", { start: $("rstart").value, end: $("rend").value }); await refresh(true); }) }, "Write the report")),
+      h("p", { className: "soft" }, "The Growth Intelligence Agent writes it from the synced numbers (one Claude call). You preview it, save it, export it, and decide what reaches the Marketing Strategist."),
+      workStatus(lastRun)),
+    state.instagram.reports.map((r) => {
+      const recs = (state.growth?.recommendations ?? []).filter((x) => x.report_id === r.id);
+      const major = recs.filter((x) => x.major && x.status === "OPEN");
+      return details(r.id, h("span", null, h("strong", null, r.period_start ? `${r.period_start} to ${r.period_end}` : when(r.created_at)), " ", r.data ? tag(r.fed_at ? "SENT_TO_STRATEGIST" : r.status) : h("span", { className: "tag" }, "Older report")),
+        r.data?.warnings?.length > 0 && h("p", { className: "error" }, "The agent wrote numbers that are not in the data: " + r.data.warnings.join(", ") + ". Check them before using this report."),
+        markdown(r.text),
+        r.data && h("div", { className: "card" },
+          h("div", { className: "row" },
+            r.status === "DRAFT" && h("button", { onclick: act(r, { action: "save" }) }, "Save report"),
+            h("a", { className: "button", href: `/reports/${clientId}/${r.id}.md` }, "Export (Markdown)")),
+          !r.fed_at ? [h("h3", null, "Feed findings to the Marketing Strategist"),
+            h("p", { className: "soft" }, "The next weekly plan will use this report's findings and its accepted recommendations. Major changes reach the Strategist only if you tick them; the Brand Brain itself never changes."),
+            major.map((x) => h("label", { className: "check" }, h("input", { type: "checkbox", id: "maj" + x.id }), " Approve major change: ", x.text)),
+            h("button", { className: "primary", onclick: attempt(async () => { await api(`clients/${clientId}/growth-reports/${r.id}`, "POST", { action: "feed", approve_major: major.filter((x) => $("maj" + x.id)?.checked).map((x) => x.id) }); await refresh(true); }) }, "Send findings to the Strategist")]
+            : [h("p", null, `Sent to the Marketing Strategist on ${when(r.fed_at)}.`), recs.length > 0 && table(["Recommendation", "Status"], recs.map((x) => [x.text + (x.major ? " (major)" : ""), x.status === "ACCEPTED" ? "Used in planning" : x.major ? "Not approved" : label(x.status)]))]));
+    })];
+}
+
+function experimentSection(g) {
+  const metrics = g.success_metrics;
+  const opts = g.content.map((r) => [r.id, `${r.date} · ${r.format} · ${(r.caption || "(no caption)").slice(0, 50)}`]);
+  return [h("h2", null, "Growth experiments"),
+    details("newexp", h("strong", null, "Plan a new experiment"),
+      h("form", { onsubmit: attempt(async () => {
+        await api(`clients/${clientId}/experiments`, "POST", { name: $("xname").value, hypothesis: $("xhyp").value, variable: $("xvar").value, success_metric: $("xmetric").value, start_date: $("xstart").value, end_date: $("xend").value,
+          variants: [$("xa").value, $("xb").value].map((name) => ({ name, media_ids: [] })) });
+        for (const id of ["xname", "xhyp", "xvar", "xa", "xb"]) $(id).value = "";
+        await refresh(true);
+      }) },
+        h("label", null, "Name", h("input", { id: "xname", required: true, placeholder: "For example: Reel hooks, question or statement" })),
+        h("label", null, "Hypothesis", h("textarea", { id: "xhyp", rows: 2, required: true, placeholder: "Reels that open with a question get more shares than ones that open with a statement." })),
+        h("div", { className: "row" }, field("Variable being tested", "xvar", { required: true, placeholder: "Reel hook style" }),
+          h("label", { className: "grow" }, "Success metric", h("select", { id: "xmetric" }, Object.entries(metrics).map(([k, v]) => h("option", { value: k }, v))))),
+        h("div", { className: "row" }, field("Variant A", "xa", { required: true, placeholder: "Question" }), field("Variant B", "xb", { required: true, placeholder: "Statement" })),
+        h("div", { className: "row" }, field("Start", "xstart", { type: "date", required: true, value: today(), defaultValue: today() }), field("End", "xend", { type: "date", required: true, value: plusDays(today(), 28), defaultValue: plusDays(today(), 28) }), h("button", { className: "primary" }, "Create experiment")))),
+    g.experiments.map((e) => {
+      const res = e.results;
+      const post = (body) => attempt(async () => { await api(`clients/${clientId}/experiments/${e.id}`, "POST", body); await refresh(true); });
+      return details(e.id, h("span", null, h("strong", null, e.name), " ", tag(e.status === "CONCLUDED" ? "COMPLETED" : "IN_PROGRESS"), h("br"), h("span", { className: "soft" }, `${e.variable} · ${res.metric} · ${e.start_date} to ${e.end_date}`)),
+        h("p", null, h("strong", null, "Hypothesis: "), e.hypothesis),
+        table(["Variant", "Content", "Measured", "Average", "Spread (SD)"], res.variants.map((v) => [v.name, v.pieces, v.measured, v.mean, v.sd])),
+        h("p", null, h("strong", null, "Result: "), res.verdict), h("p", { className: "soft" }, res.rule),
+        h("div", { className: "row" }, e.variants.map((v, i) => h("label", { className: "grow" }, `Content in ${v.name}`, h("select", { id: `xv${i}${e.id}`, multiple: true, size: 5 }, opts.map(([id, text]) => h("option", { value: id, selected: v.media_ids.includes(id) }, text)))))),
+        h("div", { className: "row" }, h("button", { onclick: post({ action: "update_variants", variants: e.variants.map((v, i) => ({ name: v.name, media_ids: [...$(`xv${i}${e.id}`).selectedOptions].map((o) => o.value) })) }) }, "Save content examples")),
+        e.status === "CONCLUDED" ? [h("p", null, h("strong", null, "Conclusion: "), e.conclusion), h("button", { onclick: post({ action: "reopen" }) }, "Reopen")]
+          : h("div", { className: "row" }, field("Conclusion (yours)", "xc" + e.id, {}), h("button", { onclick: attempt(async () => post({ action: "conclude", conclusion: $("xc" + e.id).value })()) }, "Conclude")),
+        h("p", null, h("button", { onclick: post({ action: "delete" }) }, "Delete experiment")));
+    })];
+}
+
+function manualSection() {
+  const { items, followers } = state.instagram;
+  return [h("h2", null, "Numbers entered by hand"),
+    h("p", { className: "soft" }, "For days before Instagram was connected, or if you do not connect it. Instagram's own numbers replace hand-entered ones for the same day."),
+    h("form", { className: "card", onsubmit: attempt(async () => { await api(`clients/${clientId}/followers`, "POST", { date: $("fdate").value, count: Number($("fcount").value) }); $("fcount").value = ""; await refresh(true); }) },
+      h("div", { className: "row" }, field("Date", "fdate", { type: "date", value: today(), defaultValue: today(), max: today(), required: true }), field("Follower count", "fcount", { type: "number", min: 0, required: true }), h("button", { className: "primary" }, "Save"))),
+    followers.length > 0 && details("followers", h("span", { className: "soft" }, "Follower history"), table(["Date", "Followers", "Source"], [...followers].reverse().map((f) => [prettyDay(f.date), f.count, f.source === "instagram" ? "Instagram" : "Entered by you"]))),
+    items.filter((i) => i.status === "PUBLISHED").reverse().map((i) => details("m" + i.id, h("span", null, h("strong", null, `${prettyDay(i.published_on)}, ${i.kind === "REEL" ? "Reel" : "Post"}`), " ", i.plan.topic, " ", h("span", { className: "soft" }, i.metrics ? `${i.metrics.reach.toLocaleString()} reached` : "no results yet")),
+      h("form", { onsubmit: attempt(() => act(i, { action: "metrics", metrics: Object.fromEntries(Object.keys(METRICS).map((k) => [k, Number($(k + i.id).value)])) })) }, h("div", { className: "row" }, Object.entries(METRICS).map(([k, name]) => field(name, k + i.id, { type: "number", min: 0, required: true, value: i.metrics?.[k] ?? "", defaultValue: i.metrics?.[k] ?? "" })), h("button", { className: "primary" }, "Save results")))))];
 }
 
 const DRAW = {
@@ -331,25 +592,12 @@ const DRAW = {
     return out;
   },
   growth() {
-    const { performance: p, items, reports, followers } = state.instagram;
-    const stat = (name, value) => h("div", { className: "card" }, h("span", { className: "soft" }, name), h("b", null, value ?? "Not recorded"));
-    const signed = (n) => (n > 0 ? "+" : "") + n.toLocaleString();
-    const lastReport = state.projects.find((x) => x.title.startsWith("Instagram report "));
-    return [h("h1", null, "Growth"),
-      h("div", { className: "grid" }, stat("Followers", p.followers?.count.toLocaleString()), stat("Left to 10,000", p.followers && Math.max(0, p.goal.min - p.followers.count).toLocaleString()),
-        stat(p.followers_change_over_last_week_or_more ? "Change since " + prettyDay(p.followers_change_over_last_week_or_more.since) : "Change in a week", p.followers_change_over_last_week_or_more && signed(p.followers_change_over_last_week_or_more.change)), stat("Published, with results", `${p.published}, ${p.measured}`)),
-      h("form", { className: "card", onsubmit: attempt(async () => { await api(`clients/${clientId}/followers`, "POST", { date: $("fdate").value, count: Number($("fcount").value) }); $("fcount").value = ""; await refresh(true); }) },
-        h("div", { className: "row" }, field("Date", "fdate", { type: "date", value: today(), defaultValue: today(), max: today(), required: true }), field("Follower count", "fcount", { type: "number", min: 0, required: true }), h("button", { className: "primary" }, "Save"))),
-      followers.length > 1 && details("followers", h("strong", null, "Follower history"), table(["Date", "Followers"], [...followers].reverse().map((f) => [prettyDay(f.date), f.count]))),
-      h("h2", null, "Results of published content"),
-      items.filter((i) => i.status === "PUBLISHED").reverse().map((i) => details("m" + i.id, h("span", null, h("strong", null, `${prettyDay(i.published_on)}, ${i.kind === "REEL" ? "Reel" : "Post"}`), " ", i.plan.topic, " ", h("span", { className: "soft" }, i.metrics ? `${i.metrics.reach.toLocaleString()} reached` : "no results yet")),
-        h("form", { onsubmit: attempt(() => act(i, { action: "metrics", metrics: Object.fromEntries(Object.keys(METRICS).map((k) => [k, Number($(k + i.id).value)])) })) }, h("div", { className: "row" }, Object.entries(METRICS).map(([k, name]) => field(name, k + i.id, { type: "number", min: 0, required: true, value: i.metrics?.[k] ?? "", defaultValue: i.metrics?.[k] ?? "" })), h("button", { className: "primary" }, "Save results"))))),
-      !p.published && h("p", { className: "soft" }, "Published posts and Reels appear here. Copy their numbers from Instagram Insights."),
-      [["By format", p.by_format], ["By pillar", p.by_pillar]].flatMap(([name, rows]) => rows.length ? [h("h2", null, name), table(["", "Items", "Average reach", "Engagement %", "Saves and shares", "Follows"], rows.map((r) => [r.name, r.items, r.average_reach, r.engagement_rate_percent, r.saves_and_shares, r.follows]))] : []),
-      h("h2", null, "Weekly report"), workStatus(lastReport),
-      h("p", null, h("button", { className: "primary", disabled: !p.measured || lastReport?.status === "RUNNING", onclick: attempt(async () => { await api(`clients/${clientId}/reports`, "POST", {}); await refresh(true); }) }, "Write this week's report")),
-      !p.measured && h("p", { className: "soft" }, "Needs results for at least one published item."),
-      reports.map((r) => details(r.id, h("strong", null, when(r.created_at)), markdown(r.text)))];
+    const c = state.connection, g = state.growth;
+    return [h("h1", null, "Growth Intelligence"),
+      h("p", { className: "soft" }, "Real Instagram data, synced read-only through Meta's official API, and what it means for next week's content. Nothing is ever posted from here."),
+      connectionCard(c),
+      !g ? h("p", { className: "soft", role: "status" }, "Loading the numbers…") : [rangeBar(g), kpiSection(g), followerSection(g), contentSection(g), reportSection(), experimentSection(g)],
+      manualSection()];
   },
   cmo() {
     const project = state.projects.find((p) => p.id === projectId);
@@ -442,6 +690,7 @@ function drawWelcome() {
 async function refresh(force) {
   if (!clientId) return;
   const asked = clientId, next = await api(`clients/${asked}`);
+  if (view === "growth") next.growth = await api(`clients/${asked}/growth?${new URLSearchParams(growthQuery)}`);
   if (asked !== clientId) return;
   state = next;
   draw(force);
@@ -469,6 +718,7 @@ document.addEventListener("keydown", (e) => {
   draw(true);
 });
 $("client").onchange = attempt(async (e) => { clientId = e.target.value || null; await switchClient(); });
+{ const v = new URLSearchParams(location.search).get("view"); if (v && Object.hasOwn(VIEWS, v)) view = v; if (location.search) history.replaceState(null, "", "/"); }
 attempt(async () => { meta = await api("meta"); $("engine").textContent = "Model: " + meta.engine.label; $("engine").className = meta.engine.ready ? "" : "error"; await loadClients(); })();
 setInterval(() => { if (!document.hidden) refresh().catch((e) => toast("Lost contact with KISHTARA: " + e.message)); }, 2000);
 </script>

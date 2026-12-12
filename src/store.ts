@@ -2,6 +2,7 @@ import { DatabaseSync } from "node:sqlite";
 import { randomUUID } from "node:crypto";
 import type { AgentId } from "./agents.ts";
 import type { VisualSet } from "./studio.ts";
+import { InstagramStore, migrate } from "./ig-store.ts";
 import type { BrandBrain, CampaignBrief, Draft, ExternalAction, Metrics, PlanItem, SpecialistResult, TaskStatus } from "./domain.ts";
 
 const SCHEMA = `
@@ -125,6 +126,7 @@ export class Store {
     this.db = new DatabaseSync(path);
     this.db.exec("PRAGMA foreign_keys = ON;");
     this.db.exec(SCHEMA);
+    migrate(this.db);
   }
 
   /** Work that was in flight when the app stopped is reported as failed, not left "running". */
@@ -139,6 +141,7 @@ export class Store {
     }
     this.db.prepare("UPDATE projects SET status='FAILED', error=? WHERE status='RUNNING'").run(message);
     this.db.prepare("UPDATE visual_sets SET status='FAILED', error=?, progress=NULL WHERE status='GENERATING'").run(message);
+    this.db.prepare("UPDATE instagram_sync_runs SET status='FAILED', finished_at=?, error='The app stopped during this sync.' WHERE status='RUNNING'").run(t);
   }
 
   listClients() {
@@ -351,18 +354,35 @@ export class ClientStore {
     this.audit(actor, event, { item_id: id, ...changes });
   }
 
+  /** Instagram's own count for the client and its database: read through here only. */
+  instagram() {
+    return new InstagramStore(this.db, this.id, (actor, event, detail) => this.audit(actor, event, detail));
+  }
+
   recordFollowers(date: string, count: number) {
-    this.db.prepare("INSERT INTO followers (client_id, date, count) VALUES (?,?,?) ON CONFLICT DO UPDATE SET count=excluded.count").run(this.id, date, count);
+    const synced = this.db.prepare("SELECT 1 FROM followers WHERE client_id=? AND date=? AND source='instagram'").get(this.id, date);
+    if (synced) throw new Conflict("Instagram already gave the follower count for this day, so it cannot be changed by hand.");
+    this.db.prepare("INSERT INTO followers (client_id, date, count, source) VALUES (?,?,?,'manual') ON CONFLICT DO UPDATE SET count=excluded.count").run(this.id, date, count);
     this.audit("user", "instagram.followers_recorded", { date, count });
   }
   followers() {
-    return this.db.prepare("SELECT date, count FROM followers WHERE client_id=? ORDER BY date").all(this.id) as unknown as { date: string; count: number }[];
+    return this.db.prepare("SELECT date, count, source FROM followers WHERE client_id=? ORDER BY date").all(this.id) as unknown as { date: string; count: number; source: "manual" | "instagram" }[];
   }
-  addReport(projectId: string, text: string) {
-    this.db.prepare("INSERT INTO reports (id, client_id, project_id, text, created_at) VALUES (?,?,?,?,?)").run(newId("rep"), this.id, projectId, text, now());
+  addReport(projectId: string, text: string, extra?: { period_start: string; period_end: string; data: unknown; status: "DRAFT" | "SAVED" }) {
+    const id = newId("rep");
+    this.db.prepare("INSERT INTO reports (id, client_id, project_id, text, created_at, period_start, period_end, data, status) VALUES (?,?,?,?,?,?,?,?,?)")
+      .run(id, this.id, projectId, text, now(), extra?.period_start ?? null, extra?.period_end ?? null, extra ? JSON.stringify(extra.data) : null, extra?.status ?? "SAVED");
+    return id;
   }
   listReports() {
-    return this.db.prepare("SELECT id, project_id, text, created_at FROM reports WHERE client_id=? ORDER BY created_at DESC, rowid DESC").all(this.id) as unknown as { id: string; project_id: string; text: string; created_at: string }[];
+    const rows = this.db.prepare("SELECT id, project_id, text, created_at, period_start, period_end, data, status, fed_at FROM reports WHERE client_id=? ORDER BY created_at DESC, rowid DESC").all(this.id) as Row[];
+    return rows.map((r) => ({ ...r, data: r.data ? JSON.parse(r.data) : null })) as { id: string; project_id: string; text: string; created_at: string; period_start: string | null; period_end: string | null; data: any; status: "DRAFT" | "SAVED"; fed_at: string | null }[];
+  }
+  updateReport(id: string, changes: { status?: "DRAFT" | "SAVED"; fed_at?: string }) {
+    if (!this.listReports().some((r) => r.id === id)) throw new NotFound("Report not found");
+    if (changes.status) this.db.prepare("UPDATE reports SET status=? WHERE id=? AND client_id=?").run(changes.status, id, this.id);
+    if (changes.fed_at) this.db.prepare("UPDATE reports SET fed_at=? WHERE id=? AND client_id=?").run(changes.fed_at, id, this.id);
+    this.audit("user", "report.updated", { report_id: id, ...changes });
   }
 
   createVisualSet(set: Omit<VisualSet, "id" | "created_at" | "decided_at" | "slides" | "progress" | "error" | "note" | "history" | "status">) {

@@ -9,7 +9,9 @@
   "scripts": {
     "start": "node --env-file-if-exists=.env src/server.ts",
     "test": "node --test 'test/*.test.ts'",
-    "typecheck": "tsc --noEmit"
+    "typecheck": "tsc --noEmit",
+    "instagram:key": "node scripts/instagram-key.ts",
+    "instagram:cert": "mkdir -p data/tls && openssl req -x509 -newkey rsa:2048 -nodes -sha256 -days 825 -subj /CN=localhost -addext subjectAltName=DNS:localhost,IP:127.0.0.1 -keyout data/tls/localhost-key.pem -out data/tls/localhost.pem"
   },
   "dependencies": {
     "@anthropic-ai/sdk": "^1.20.0",

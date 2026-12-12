@@ -2,7 +2,8 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { claudeArgs, claudeCodeEnv, parseOutput, transcript } from "../src/claude-code.ts";
 import { CMO_TOOL_NAMES } from "../src/cmo.ts";
-import { actOnContent, addDays, ContentAction, lint, parsePillars, performance, pillarSlots, runReport, runWeek, startReport, startWeek } from "../src/instagram.ts";
+import { actOnContent, addDays, ContentAction, lint, parsePillars, performance, pillarSlots, runWeek, startWeek } from "../src/instagram.ts";
+import { feedToStrategist, runReport, startReport } from "../src/growth.ts";
 import { strictTool, type Llm } from "../src/llm.ts";
 import { Store } from "../src/store.ts";
 import { SpecialistResult, type Draft } from "../src/domain.ts";
@@ -26,7 +27,7 @@ function fakeAgents(change: (agent: string, data: any, inputs: any) => any = (_,
       Copywriter: () => ({ drafts: inputs.items.map((i: any) => ({ id: i.id, draft: draftOf() })) }),
       "Video Producer": () => ({ drafts: inputs.items.map((i: any) => ({ id: i.id, draft: draftOf({ format: "reel" }) })) }),
       "Brand Guardian": () => inputs.topics ? { checks: inputs.topics.map((t: any) => ({ slot: t.slot, belongs: true, problem: "" })) } : ({ reviews: inputs.items.map((i: any) => ({ id: i.id, verdict: "pass", findings: "" })) }),
-      "Marketing Analytics Agent": () => ({ report: "Keep Reels" }),
+      "Growth Intelligence Agent": () => ({ executive_summary: "Keep Reels", what_worked: [{ finding: "The Reel was saved", evidence: "5 saves" }], what_did_not_work: [], hypotheses: ["People save how-tos"], experiments: [], topics: ["Agent handoffs"], hooks: ["Stop doing X"], priorities: ["More Reels"], strategist_recommendations: [{ text: "Make two Reels a week tutorials", major: false }, { text: "Drop the Future pillar", major: true }], data_limits: ["One Reel only"] }),
     }[agent]!();
     const input = { status: "COMPLETED", output: "Done", evidence: [], issues: [], recommendations: [], next_action: "", data: change(agent, data, inputs) };
     return { stop_reason: "tool_use", content: [{ type: "tool_use", id: "x", name: "submit_result", input }], usage: { input_tokens: 1, output_tokens: 1 }, container: null } as any;
@@ -126,7 +127,7 @@ test("a caption with unfilled blanks cannot be approved", async () => {
 test("growth numbers are calculated from entries, and reports need data", async () => {
   const { client, week } = setup();
   await week(fakeAgents().llm);
-  assert.throws(() => startReport(client), /at least one/);
+  assert.throws(() => startReport(client, { start: "2026-12-14", end: "2026-12-20" }), /no data/);
   const reel = client.listContent().find((i) => i.kind === "REEL")!;
   actOnContent(client, reel.id, { action: "approve" });
   actOnContent(client, reel.id, { action: "published", published_on: START, permalink: "" });
@@ -139,13 +140,28 @@ test("growth numbers are calculated from entries, and reports need data", async 
   assert.deepEqual(p.followers_change_over_last_week_or_more, { since: "2026-12-01", change: 60 });
 
   const { llm, calls } = fakeAgents();
-  await runReport(llm, client, startReport(client));
-  assert.equal(client.listReports()[0]!.text, "Keep Reels");
+  await runReport(llm, client, startReport(client, { start: "2026-12-14", end: "2026-12-20" }));
+  const report = client.listReports()[0]!;
+  assert.equal(report.status, "DRAFT");
+  assert.match(report.text, /## Executive summary \(AI\)\n\nKeep Reels/);
+  assert.match(report.text, /Drop the Future pillar \*\*\(major change: needs your approval\)\*\*/);
+  assert.equal(report.data.facts.entered_by_hand.length, 1);
+
+  // Nothing reaches the Strategist until a person releases it, and a major change only if approved.
   startWeek(client, addDays(START, 7));
   await runWeek(llm, client, addDays(START, 7));
-  const planning = calls.find((c) => c.agent === "Marketing Strategist")!.inputs;
-  assert.equal(planning.latest_report, "Keep Reels");
+  assert.equal(calls.find((c) => c.agent === "Marketing Strategist")!.inputs.growth_findings, null);
+  feedToStrategist(client, report.id, []);
+  client.discardWeek(addDays(START, 7), "again");
+  startWeek(client, addDays(START, 7));
+  await runWeek(llm, client, addDays(START, 7));
+  const planning = calls.filter((c) => c.agent === "Marketing Strategist").at(-1)!.inputs;
+  assert.equal(planning.growth_findings.executive_summary, "Keep Reels");
+  assert.deepEqual(planning.growth_findings.accepted_recommendations, ["Make two Reels a week tutorials"]);
+  assert.deepEqual(planning.growth_findings.approved_strategy_changes, []);
+  assert.deepEqual(planning.growth_findings.not_approved_do_not_apply, ["Drop the Future pillar"]);
   assert.equal(planning.results.measured, 1);
+  assert.equal(client.brandBrain().brain.content_pillars, PILLARS, "the Brand Brain is never changed by the report");
 });
 
 test("lint catches format and length problems", () => {

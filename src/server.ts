@@ -1,12 +1,18 @@
 import { existsSync, mkdirSync, readFileSync } from "node:fs";
 import { createServer, type IncomingMessage } from "node:http";
+import { createServer as createHttpsServer } from "node:https";
+import { igConfig } from "./instagram-api.ts";
+import { tokenKey } from "./secrets.ts";
+import { startScheduler } from "./ig-sync.ts";
 import { fileURLToPath } from "node:url";
 import { z } from "zod";
 import { AGENTS } from "./agents.ts";
 import { runCmo } from "./cmo.ts";
 import { BRAND_BRAIN_FIELDS, BrandBrainInput } from "./domain.ts";
 import { claudeCodeLlm, claudeCodeStatus } from "./claude-code.ts";
-import { ContentAction, CHECKLIST, actOnContent, instagramState, runReport, runWeek, startReport, startWeek } from "./instagram.ts";
+import { ContentAction, CHECKLIST, actOnContent, instagramState, runWeek, startWeek } from "./instagram.ts";
+import { ExperimentInput, feedToStrategist, growthView, mediaDetail, RangeQuery, runReport, startReport } from "./growth.ts";
+import { COOKIE, completeConnect, connectionView, disconnect, imagePath, startConnect, syncInstagram, type IgDeps } from "./ig-sync.ts";
 import { createApiLlm, type Llm } from "./llm.ts";
 import { Conflict, NotFound, Store } from "./store.ts";
 import { draftPreview, palette, templateGallery } from "./visual.ts";
@@ -40,6 +46,18 @@ const VisualAction = z.discriminatedUnion("action", [
   z.object({ action: z.literal("approve") }),
   z.object({ action: z.literal("reject"), note: z.string().trim().max(5_000).default("") }),
 ]);
+const ReportPeriod = z.object({ start: z.iso.date().optional(), end: z.iso.date().optional() });
+const ReportAction = z.discriminatedUnion("action", [
+  z.object({ action: z.literal("save") }),
+  z.object({ action: z.literal("feed"), approve_major: z.array(z.string().max(40)).max(50).default([]) }),
+  z.object({ action: z.literal("dismiss_recommendation"), recommendation: z.string().max(40) }),
+]);
+const ExperimentAction = z.discriminatedUnion("action", [
+  z.object({ action: z.literal("update_variants"), variants: z.array(z.object({ name: z.string().trim().min(1).max(100), media_ids: z.array(z.string().max(40)).max(100) })).min(2).max(4) }),
+  z.object({ action: z.literal("conclude"), conclusion: z.string().trim().min(1, "Write the conclusion").max(5_000) }),
+  z.object({ action: z.literal("reopen") }),
+  z.object({ action: z.literal("delete") }),
+]);
 const Decision = z.object({ decision: z.enum(["APPROVED", "REJECTED"]), note: z.string().max(5_000).default("") });
 
 async function body<T>(req: IncomingMessage, schema: z.ZodType<T>): Promise<T> {
@@ -63,6 +81,13 @@ async function body<T>(req: IncomingMessage, schema: z.ZodType<T>): Promise<T> {
   return parsed.data;
 }
 
+function parseQuery<T>(req: IncomingMessage, schema: z.ZodType<T>): T {
+  const params = Object.fromEntries(new URL(req.url ?? "/", "http://localhost").searchParams);
+  const parsed = schema.safeParse(params);
+  if (!parsed.success) throw new BadRequest(400, z.prettifyError(parsed.error));
+  return parsed.data;
+}
+
 type EngineStatus = () => Promise<{ ready: boolean; label: string }>;
 
 export interface AppOptions {
@@ -70,10 +95,18 @@ export interface AppOptions {
   outputDir?: string;
   /** Replaces the Chrome renderer, for tests. */
   openRenderer?: () => Promise<Renderer>;
+  /** The Instagram connection settings. Without them, the dashboard shows what to set up. */
+  instagram?: IgDeps;
+  /** Where the OAuth callback page sends the browser back to. */
+  dashboardPort?: number;
 }
+
+/** Reads one cookie. Only the OAuth nonce is ever set. */
+const cookie = (req: IncomingMessage, name: string) => req.headers.cookie?.split(";").map((c) => c.trim().split("=")).find(([k]) => k === name)?.[1];
 
 export function createApp(store: Store, llm: Llm, engine: EngineStatus = async () => ({ ready: true, label: "Scripted test model" }), options: AppOptions = {}) {
   const page = () => readFileSync(new URL("../public/index.html", import.meta.url));
+  const ig: IgDeps = options.instagram ?? { config: null, key: null, dir: fileURLToPath(new URL("../data/instagram/", import.meta.url)) };
   const studio: StudioDeps = { llm, root: options.outputDir ?? fileURLToPath(new URL("../output/", import.meta.url)), ...(options.openRenderer ? { open: options.openRenderer } : {}) };
 
   /** /output/:client/:set/:file serves one generated slide, its preview, metadata or the ZIP. */
@@ -135,6 +168,7 @@ export function createApp(store: Store, llm: Llm, engine: EngineStatus = async (
           audit: client.auditLog(),
           instagram: instagramState(client),
           studio: { sets: studioState(client), renderer: rendererReady() },
+          connection: connectionView(ig, client),
         };
       case "PUT clients/:id/brain":
         client.updateBrain(await body(req, BrandBrainInput), "user");
@@ -168,6 +202,45 @@ export function createApp(store: Store, llm: Llm, engine: EngineStatus = async (
         }
         return { ok: true };
       }
+      case "GET clients/:id/growth":
+        return growthView(client, parseQuery(req, RangeQuery));
+      case "GET clients/:id/instagram-media/:item":
+        return mediaDetail(client, itemId!);
+      case "POST clients/:id/instagram": {
+        const { action } = await body(req, z.object({ action: z.enum(["connect", "sync", "disconnect"]) }));
+        if (action === "connect") {
+          const { url, nonce } = startConnect(ig, client);
+          return { url, cookie: nonce };
+        }
+        if (action === "disconnect") return disconnect(client), { ok: true };
+        if (client.instagram().connection()?.status !== "CONNECTED") throw new Conflict("Connect Instagram first.");
+        void syncInstagram(ig, client, "manual");
+        return { ok: true };
+      }
+      case "POST clients/:id/growth-reports": {
+        const period = await body(req, ReportPeriod);
+        void runReport(llm, client, startReport(client, period.start && period.end ? { start: period.start, end: period.end } : undefined));
+        return { ok: true };
+      }
+      case "POST clients/:id/growth-reports/:item": {
+        const input = await body(req, ReportAction);
+        if (input.action === "save") client.updateReport(itemId!, { status: "SAVED" });
+        else if (input.action === "feed") feedToStrategist(client, itemId!, input.approve_major);
+        else client.instagram().decideRecommendation(input.recommendation, "DISMISSED");
+        return { ok: true };
+      }
+      case "POST clients/:id/experiments":
+        return { id: client.instagram().createExperiment(await body(req, ExperimentInput)) };
+      case "POST clients/:id/experiments/:item": {
+        const input = await body(req, ExperimentAction);
+        const store = client.instagram();
+        if (!store.experiments().some((e) => e.id === itemId)) throw new NotFound("Experiment not found");
+        if (input.action === "delete") store.deleteExperiment(itemId!);
+        else if (input.action === "update_variants") store.updateExperiment(itemId!, { variants: input.variants });
+        else if (input.action === "conclude") store.updateExperiment(itemId!, { status: "CONCLUDED", conclusion: input.conclusion });
+        else store.updateExperiment(itemId!, { status: "RUNNING" });
+        return { ok: true };
+      }
       case "POST clients/:id/followers": {
         const { date, count } = await body(req, Followers);
         client.recordFollowers(date, count);
@@ -193,6 +266,17 @@ export function createApp(store: Store, llm: Llm, engine: EngineStatus = async (
     throw new NotFound("Not found");
   }
 
+  /** Instagram sends the browser back here. The result is shown in the dashboard, never in the URL. */
+  async function callback(req: IncomingMessage, res: import("node:http").ServerResponse) {
+    const query = new URL(req.url ?? "/", "http://localhost").searchParams;
+    const result = await completeConnect(ig, store, query, cookie(req, COOKIE));
+    if (!result.ok) console.warn(`Instagram connection failed: ${result.message}`);
+    const back = `http://localhost:${options.dashboardPort ?? 4200}/?view=growth`;
+    res.writeHead(200, { "content-type": "text/html; charset=utf-8", "set-cookie": `${COOKIE}=; HttpOnly; SameSite=Lax; Path=/; Max-Age=0`, "cache-control": "no-store", "content-security-policy": "default-src 'none'; style-src 'unsafe-inline'" });
+    const esc = (t: string) => t.replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
+    res.end(`<!doctype html><meta charset="utf-8"><title>KISHTARA</title><meta http-equiv="refresh" content="2;url=${back}"><body style="font:16px system-ui;padding:40px;background:#FFF7F5;color:#1A1A1A"><h1 style="font:600 28px Georgia,serif;color:#3A0E0F">${result.ok ? "Instagram connected" : "Instagram was not connected"}</h1><p>${esc(result.message)}</p><p><a href="${back}" style="color:#641717">Back to KISHTARA</a></p></body>`);
+  }
+
   return createServer(async (req, res) => {
     const send = (status: number, value: unknown) => {
       res.writeHead(status, { "content-type": "application/json", "cache-control": "no-store" });
@@ -201,7 +285,7 @@ export function createApp(store: Store, llm: Llm, engine: EngineStatus = async (
     try {
       // The app has no login, so it only answers to this computer's own address.
       if (!/^(localhost|127\.0\.0\.1)(:\d+)?$/.test(req.headers.host ?? "")) return send(403, { error: "Forbidden" });
-      if (req.method === "GET" && req.url === "/") {
+      if (req.method === "GET" && new URL(req.url ?? "/", "http://localhost").pathname === "/") {
         res.writeHead(200, {
           "content-type": "text/html; charset=utf-8",
           "content-security-policy": "default-src 'self'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; frame-ancestors 'none'",
@@ -234,7 +318,30 @@ export function createApp(store: Store, llm: Llm, engine: EngineStatus = async (
         });
         return res.end(file.data);
       }
-      send(200, await route(req));
+      if (req.method === "GET" && path === "/auth/instagram/callback") return callback(req, res);
+      if (req.method === "GET" && path.startsWith("/ig-media/")) {
+        const [, , clientId = "", name = ""] = path.split("/");
+        store.client(clientId);
+        const file = imagePath(ig, clientId, name);
+        if (!file) throw new NotFound("Not found");
+        res.writeHead(200, { "content-type": "image/jpeg", "cache-control": "max-age=3600", "x-content-type-options": "nosniff" });
+        return res.end(readFileSync(file));
+      }
+      if (req.method === "GET" && /^\/reports\/[\w-]+\/rep_\w+\.md$/.test(path)) {
+        const [, , clientId = "", file = ""] = path.split("/");
+        const report = store.client(clientId).listReports().find((r) => r.id === file.slice(0, -3));
+        if (!report) throw new NotFound("Not found");
+        res.writeHead(200, { "content-type": "text/markdown; charset=utf-8", "content-disposition": `attachment; filename="kishtara-growth-report-${report.period_start ?? report.created_at.slice(0, 10)}.md"`, "x-content-type-options": "nosniff" });
+        return res.end(report.text);
+      }
+      const result = await route(req);
+      // The OAuth nonce goes into an HttpOnly cookie, never into page JavaScript.
+      if (result && typeof result === "object" && "cookie" in result) {
+        const { cookie: nonce, ...rest } = result as { cookie: string };
+        res.setHeader("set-cookie", `${COOKIE}=${nonce}; HttpOnly; SameSite=Lax; Path=/; Max-Age=600`);
+        return send(200, rest);
+      }
+      send(200, result);
     } catch (error) {
       if (error instanceof BadRequest) return send(error.status, { error: error.message });
       if (error instanceof NotFound) return send(404, { error: error.message });
@@ -257,9 +364,24 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
   // Claude Code on the owner's subscription, unless the paid API is asked for by name.
   const api = process.env.KISHTARA_ENGINE === "api";
   const engine: EngineStatus = api ? async () => ({ ready: true, label: "Claude API (billed per use)" }) : claudeCodeStatus;
-  createApp(store, api ? createApiLlm() : claudeCodeLlm, engine).listen(port, "127.0.0.1", () => {
+  const { config, missing } = igConfig();
+  const instagram: IgDeps = { config, missing, key: tokenKey(), dir: `${dataDir}instagram/` };
+  const handler = createApp(store, api ? createApiLlm() : claudeCodeLlm, engine, { instagram, dashboardPort: port });
+  handler.listen(port, "127.0.0.1", () => {
     store.recoverInterrupted(); // after the port is ours, so a second copy cannot disturb a running one
     console.log(`KISHTARA Marketing OS: http://localhost:${port}`);
     void engine().then((e) => console.log(`Model: ${e.label}`));
+    startScheduler(instagram, store);
+    // Meta needs an HTTPS redirect, so the OAuth callback gets its own local HTTPS listener.
+    const redirect = config ? new URL(config.redirectUri) : null;
+    if (redirect?.protocol === "https:" && /^(localhost|127\.0\.0\.1)$/.test(redirect.hostname)) {
+      const key = `${dataDir}tls/localhost-key.pem`, cert = `${dataDir}tls/localhost.pem`;
+      if (!existsSync(key) || !existsSync(cert)) return console.log("Instagram: run `npm run instagram:cert` once to create the local HTTPS certificate for the sign-in callback.");
+      createHttpsServer({ key: readFileSync(key), cert: readFileSync(cert) }, (req, res) => {
+        const path = new URL(req.url ?? "/", "https://localhost").pathname;
+        if (path !== redirect.pathname) { res.writeHead(404); return res.end(); }
+        handler.emit("request", Object.assign(req, { url: `/auth/instagram/callback${req.url!.slice(path.length)}` }), res);
+      }).listen(Number(redirect.port || 443), "127.0.0.1", () => console.log(`Instagram sign-in callback: ${config!.redirectUri}`));
+    } else if (!config) console.log(`Instagram: not set up yet (${missing.join(", ")} missing in .env). See the README.`);
   });
 }

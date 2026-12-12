@@ -5,8 +5,9 @@ import { explainError, type Llm } from "./llm.ts";
 import { runSpecialist } from "./specialist.ts";
 import { Conflict, type ClientStore, type ContentItem } from "./store.ts";
 import { palette, TEMPLATES, visualSpec, type Palette } from "./visual.ts";
+import { GOAL, instagramSummary, strategistFindings } from "./growth.ts";
 
-export const GOAL = { min: 10_000, max: 15_000 };
+export { GOAL };
 export const CHECKLIST = [
   "The visual or video is finished and matches the creative brief",
   "Every claim is true today, and no customers or results are implied that do not exist",
@@ -161,11 +162,12 @@ async function plan(ask: Ask, store: ClientStore, start: string) {
   const { data } = await ask(
     "marketing_strategist",
     `Instagram strategy and calendar from ${start}`,
-    `Goal: ${GOAL.min} to ${GOAL.max} relevant followers. The positioning and content pillars in the Brand Brain are decided. Do not replace, rename or rebalance them. Write this week's strategy within them (focus, what to test and why, how to judge it), then one idea for every slot, matching the pillar the slot already has. Build on what the recorded results show. If there are none, say the plan is a first test. Do not repeat recent topics. Discarded weeks show what was rejected and why, so avoid the same mistakes.`,
+    `Goal: ${GOAL.min} to ${GOAL.max} relevant followers. The positioning and content pillars in the Brand Brain are decided. Do not replace, rename or rebalance them. Write this week's strategy within them (focus, what to test and why, how to judge it), then one idea for every slot, matching the pillar the slot already has. Build on what the recorded results show. If there are none, say the plan is a first test. Do not repeat recent topics. Discarded weeks show what was rejected and why, so avoid the same mistakes.
+growth_findings come from the Growth Intelligence Agent's analysis of real Instagram data, released to you by the person. Use them: lean into what worked, drop what did not, run the recommended experiments where they fit, and try the suggested topics and hooks within the pillars. Apply only the strategy changes listed under approved_strategy_changes; never apply the ones under not_approved_do_not_apply. Say in the strategy which findings you used. If growth_findings is null, there are none yet.`,
     {
       slots,
       results: performance(store),
-      latest_report: store.listReports()[0]?.text ?? null,
+      growth_findings: strategistFindings(store),
       recent_topics: store.listContent().slice(-28).map((i) => i.plan.topic),
       discarded_weeks: store.discardedWeeks(),
     },
@@ -333,30 +335,8 @@ export function performance(store: ClientStore) {
     by_format: group((i) => (i.kind === "REEL" ? "Reels" : "Posts")),
     by_pillar: group((i) => i.plan.pillar),
     items: measured.map((i) => ({ date: i.published_on, kind: i.kind, topic: i.plan.topic, pillar: i.plan.pillar, hook: i.draft!.hook, ...i.metrics })),
+    instagram: instagramSummary(store),
   };
-}
-
-/** Returns the project ID for the report run. */
-export function startReport(store: ClientStore) {
-  if (!performance(store).measured) throw new Conflict("Record results for at least one published item first. A report without data would be guesswork.");
-  const id = store.createProject(`Instagram report ${new Date().toISOString().slice(0, 10)}`);
-  store.startProject(id);
-  return id;
-}
-export async function runReport(llm: Llm, store: ClientStore, projectId: string): Promise<void> {
-  try {
-    const { data } = await asker(llm, store, projectId)(
-      "marketing_analytics",
-      "Weekly Instagram report",
-      "Explain what worked, what did not and what to change next week: keep, stop and test. Use only the numbers provided. Say when there are too few items to conclude anything, and do not claim a cause that the data cannot show. Do not forecast follower numbers.",
-      { results: performance(store), previous_report: store.listReports()[0]?.text ?? null },
-      z.object({ report: z.string().describe("The full report in Markdown, under 500 words.") }),
-    );
-    store.addReport(projectId, data.report);
-    store.finishProject(projectId, null);
-  } catch (error) {
-    store.finishProject(projectId, explainError(error));
-  }
 }
 
 /** The exact brand values for a brief. Calculated when shown, so it always matches the current Brand Brain. */
