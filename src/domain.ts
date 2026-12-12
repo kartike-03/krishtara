@@ -106,12 +106,14 @@ export const Draft = z.object({
     visual: z.string().describe("Exactly what is shown."),
     voiceover: z.string().describe("The spoken words. Empty for feed posts."),
     on_screen_text: z.string().describe("The text on the slide or on screen."),
+    speaker: z.enum(["claude", "human", "none"]).optional().describe("Reels: who speaks the voiceover line in this scene. none for a silent beat or a feed post."),
+    characters: z.string().optional().describe('Character Studio direction: the shot (both, claude or human), then each visible character\'s animation and expression, using only the listed names, e.g. "both; Claude: Talking, Serious; Human: Listening, Confused". Feed posts: the character moment on the slide, if any.'),
   })).describe("One entry per Reel scene or carousel slide. A single image has one entry."),
   takeaway: z.string().describe("The actionable takeaway, in one sentence."),
   caption: z.string().describe("The complete caption, without the hashtags."),
   cta: z.string().describe("The call to action, which must also appear in the caption or the script."),
   hashtags: z.array(z.string()),
-  creative_brief: z.string().describe("What is specific to this piece, made with a phone and free tools: diagrams, shots, screen recordings, editing. Size, colours, fonts, margins and logo placement are added from the template."),
+  creative_brief: z.string().describe("What is specific to this piece, made with KISHTARA's free tools (Character Studio clips of the two characters, Visual Studio graphics, screen recordings, editing): scenes, overlays, diagrams. Size, colours, fonts, margins and logo placement are added from the template."),
   alt_text: z.string(),
 });
 export type Draft = z.infer<typeof Draft>;

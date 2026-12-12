@@ -14,7 +14,7 @@
   "characters": {
     "claude": {
       "name": "Claude AI",
-      "role": "KISHTARA's AI assistant: curious, quick, helpful and a little playful. It explains, reacts and shows the AI side of every lesson.",
+      "role": "KISHTARA's AI marketing expert: intelligent, witty, a little sarcastic, calm and confident, helpful and occasionally dramatic. Explains complex ideas simply and is funny without being rude. Understands the problem and gives the solution.",
       "description": "An orange, block-shaped character with a pixel-inspired silhouette: one rectangular head-body, two small black rectangular eyes, stepped side arms and four short block legs. Wears graphite headphones with ivory KISHTARA K emblems and glowing rings. Never a humanoid robot.",
       "design_rules": [
         "Keep the single orange block body with softly bevelled edges; never add a separate head, neck, hands or a humanoid face.",
@@ -49,7 +49,7 @@
     },
     "human": {
       "name": "Human",
-      "role": "A young Indian entrepreneur who runs a small business and learns to market it with AI. He asks the questions the audience has, reacts honestly and puts the advice to work.",
+      "role": "The business owner or marketer: relatable, curious, sometimes confused, occasionally overconfident, expressive and funny. Asks what viewers would ask, and sometimes challenges or surprises Claude with a perspective it missed.",
       "description": "A stylised, premium 3D young Indian man: warm medium-brown skin, thick dark swept-up hair, large expressive brown eyes and a friendly, confident face. Burgundy blazer with a silver KISHTARA K pin on his left chest, white T-shirt, black trousers, black shoes and a black smartwatch on his left wrist.",
       "design_rules": [
         "Keep the face, hairstyle, skin tone and proportions identical in every Reel.",

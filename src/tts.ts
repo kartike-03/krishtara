@@ -75,6 +75,19 @@ export async function defaultVoice(env: NodeJS.ProcessEnv = process.env): Promis
   return (env.KISHTARA_TTS_VOICE && voices.find((v) => v.id === env.KISHTARA_TTS_VOICE)) || voices[0] || null;
 }
 
+/**
+ * Two voices for a Claude and Human conversation. The Human (and any unattributed line) uses the chosen
+ * voice, or an Indian English voice when none was chosen; Claude always gets a different voice.
+ * KISHTARA_HUMAN_VOICE and KISHTARA_CLAUDE_VOICE override the picks.
+ */
+export function castVoices(voices: Voice[], main: Voice, chosen: boolean, env: NodeJS.ProcessEnv = process.env): { human: Voice; claude: Voice } {
+  const byId = (id?: string) => (id ? voices.find((v) => v.id === id) : undefined);
+  const named = (...names: string[]) => names.map((n) => voices.find((v) => v.id === n || v.id.startsWith(`${n} (`))).find(Boolean);
+  const human = (!chosen && (byId(env.KISHTARA_HUMAN_VOICE) ?? named("Aman", "Rishi"))) || main;
+  const claude = byId(env.KISHTARA_CLAUDE_VOICE) ?? voices.find((v) => v.id !== human.id) ?? human;
+  return { human, claude };
+}
+
 export interface Speech { file: string; seconds: number }
 /**
  * Speaks one scene's voiceover to a 48 kHz mono WAV and measures it. Results are cached by text,

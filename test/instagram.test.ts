@@ -10,7 +10,14 @@ import { SpecialistResult, type Draft } from "../src/domain.ts";
 
 const START = "2026-12-14";
 const METRICS = { reach: 200, views: 300, likes: 10, comments: 2, saves: 5, shares: 3, follows: 4 };
-const draftOf = (over: Partial<Draft> = {}): Draft => ({ format: "single_image", template: over.format === "reel" ? "reel_cover" : "quote_insight", keywords: ["Hook"], hook: "Hook", script: [{ seconds: 3, visual: "v", voiceover: "Hook", on_screen_text: "Hook" }, { seconds: 22, visual: "v", voiceover: "words here", on_screen_text: "t" }], takeaway: "Do it", caption: "Caption", cta: "Follow", hashtags: ["#ai"], creative_brief: "b", alt_text: "a", ...over });
+/** A Claude and Human conversation directed with Character Studio names, 30 seconds long. */
+const CONVERSATION: Draft["script"] = [
+  { seconds: 3, visual: "Human slams a laptop shut", voiceover: "Why do I get likes but no clients?", on_screen_text: "Likes, but no clients?", speaker: "human", characters: "human; Human: Talking, Frustrated" },
+  { seconds: 7, visual: "Claude hops onto the plinth", voiceover: "Because your posts talk to everyone, so nobody feels chosen.", on_screen_text: "Talk to someone", speaker: "claude", characters: "both; Claude: Talking, Serious; Human: Listening, Confused" },
+  { seconds: 8, visual: "Graphic overlay: a target", voiceover: "Fine. So who do I talk to?", on_screen_text: "Who is it for?", speaker: "human", characters: "both; Claude: Listening, Curious; Human: Talking, Curious" },
+  { seconds: 12, visual: "Claude points at the overlay", voiceover: "One buyer, one problem, one post. Then ask them to act.", on_screen_text: "One buyer. One problem.", speaker: "claude", characters: "claude; Claude: ExcitedBounce, Excited" },
+];
+const draftOf = (over: Partial<Draft> = {}): Draft => ({ format: "single_image", template: over.format === "reel" ? "reel_cover" : "quote_insight", keywords: ["Hook"], hook: "Hook", script: over.format === "reel" ? CONVERSATION : [{ seconds: 3, visual: "v", voiceover: "Hook", on_screen_text: "Hook" }, { seconds: 22, visual: "v", voiceover: "words here", on_screen_text: "t" }], takeaway: "Do it", caption: "Caption", cta: "Follow", hashtags: ["#ai"], creative_brief: "b", alt_text: "a", ...over });
 const PILLARS = "AI agents: 30%\nTutorials: 25%\nGrowth: 20%\nBuild-in-Public: 15%\nFuture: 10%";
 const idea = (slot: string) => ({ slot, topic: `Topic ${slot}`, goal: "follows", angle: "x", takeaway: "y", relevance: "z" });
 
@@ -166,12 +173,33 @@ test("growth numbers are calculated from entries, and reports need data", async 
 
 test("lint catches format and length problems", () => {
   assert.deepEqual(lint("POST", draftOf()), []);
-  assert.equal(lint("REEL", draftOf({ caption: "x".repeat(2300) })).length, 3); // length, format and template
-  const reel = (seconds: number[], voiceover = "ok") => draftOf({ format: "reel", script: seconds.map((s) => ({ seconds: s, visual: "v", voiceover, on_screen_text: "t" })) });
-  assert.deepEqual(lint("REEL", reel([2, 23])), []);
-  assert.match(lint("REEL", reel([2, 50])).join(), /20 to 40/);
-  assert.match(lint("REEL", reel([10, 15])).join(), /first scene/);
-  assert.match(lint("REEL", reel([2, 20], "word ".repeat(60))).join(), /too much/);
+  const wrong = lint("REEL", draftOf({ caption: "x".repeat(2300) })).join(" ");
+  for (const expected of [/2,200/, /The format is single_image/, /template does not fit a Reel/]) assert.match(wrong, expected);
+  const reel = (seconds: number[], voiceover?: string) => draftOf({ format: "reel", script: CONVERSATION.map((c, i) => ({ ...c, seconds: seconds[i] ?? c.seconds, voiceover: voiceover ?? c.voiceover })) });
+  assert.deepEqual(lint("REEL", draftOf({ format: "reel" })), []);
+  assert.match(lint("REEL", reel([2, 20, 20, 20])).join(), /25 to 45/);
+  assert.match(lint("REEL", reel([10, 5, 5, 10])).join(), /first scene/);
+  assert.match(lint("REEL", reel([2, 8, 8, 12], "word ".repeat(30))).join(), /too much/);
+});
+
+test("lint holds Reels to the creative direction: a varied Claude and Human conversation with real Character Studio names", () => {
+  const reel = (script: Draft["script"]) => draftOf({ format: "reel", script });
+  // Narration with no characters is no longer a finished Reel.
+  const narrated = CONVERSATION.map(({ speaker: _s, characters: _c, ...rest }) => rest);
+  const problems = lint("REEL", reel(narrated)).join(" ");
+  assert.match(problems, /conversation/);
+  assert.match(problems, /no speaker/);
+  assert.match(problems, /no character direction/);
+  // The Human must speak at least twice.
+  assert.match(lint("REEL", reel(CONVERSATION.map((c, i) => (i === 2 ? { ...c, speaker: "claude" as const } : c)))).join(), /Human must speak at least twice/);
+  // Names must exist in the Character Studio.
+  const invented = CONVERSATION.map((c, i) => (i === 1 ? { ...c, characters: "both; Claude: Moonwalk, Smug; Human: Listening, Confused" } : c));
+  const named = lint("REEL", reel(invented)).join();
+  assert.match(named, /Claude animation "Moonwalk"/);
+  assert.match(named, /Claude expression "Smug"/);
+  // Two characters standing and talking the whole time.
+  const still = CONVERSATION.map((c) => ({ ...c, characters: "both; Claude: Talking, Neutral; Human: Talking, Neutral" }));
+  assert.match(lint("REEL", reel(still)).join(), /barely change/);
   assert.match(lint("POST", draftOf({ caption: "Happy holidays" })).join(), /Seasonal/);
   assert.deepEqual(lint("POST", draftOf({ caption: "Our AI proposed a holiday post" }), "KISHTARA Build-in-Public"), []);
 });
@@ -245,4 +273,23 @@ test("Claude Code answers become agent messages, and errors are not hidden", () 
   assert.throws(() => parseOutput(JSON.stringify({ is_error: false, result: "prose" })), /no usable answer/);
   assert.equal(transcript([{ role: "user", content: "Only" }]), "Only");
   assert.match(transcript([{ role: "user", content: "A" }, { role: "assistant", content: ok.content as any }]), /toolu_/);
+});
+
+test("every writing and review step receives the creative direction and the Character Studio cast", async () => {
+  const { client, week } = setup();
+  const seen: { agent: string; instructions: string }[] = [];
+  const { llm } = fakeAgents();
+  const spy: Llm = async (r) => {
+    const { task } = JSON.parse((r.messages[0]!.content as string).split("\n\n").slice(1).join("\n\n"));
+    seen.push({ agent: r.system.match(/You are the (.+?) in KISHTARA/)![1]!, instructions: task.instructions });
+    return llm(r);
+  };
+  await week(spy);
+  assert.deepEqual([...new Set(seen.map((s) => s.agent))].sort(), ["Brand Guardian", "Copywriter", "Marketing Strategist", "Video Producer"]);
+  for (const { agent, instructions } of seen) {
+    for (const must of ["REEL STRUCTURE", "QUALITY CHECK", "a little sarcastic", "CHARACTER STUDIO", "ExcitedBounce", "Frustrated"]) assert.ok(instructions.includes(must), `${agent} gets "${must}"`);
+  }
+  assert.ok(seen.some((s) => s.agent === "Brand Guardian" && /ten quality-check questions/.test(s.instructions)));
+  assert.ok(seen.some((s) => s.agent === "Video Producer" && /conversation between Claude and the Human/.test(s.instructions)));
+  assert.ok(client.listContent().every((i) => i.status === "AWAITING_APPROVAL"));
 });

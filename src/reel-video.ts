@@ -15,7 +15,7 @@ import { FORMATS, slideHtml } from "./slides.ts";
 import { runSpecialist } from "./specialist.ts";
 import { Conflict, type ClientStore, type ContentItem } from "./store.ts";
 import { draftHash, runVisuals, serial, startVisuals, type StudioDeps, type VisualSet } from "./studio.ts";
-import { defaultVoice, listVoices, speak, type Voice } from "./tts.ts";
+import { castVoices, defaultVoice, listVoices, speak, type Voice } from "./tts.ts";
 import { palette, type Palette } from "./visual.ts";
 import { zip } from "./zip.ts";
 
@@ -47,6 +47,8 @@ export interface VideoScene {
   slide_revision: number;
   on_screen_text: string;
   voiceover: string;
+  /** Who speaks this scene's line, from the script; scenes made before conversations have none. */
+  speaker?: "claude" | "human" | "none";
   /** True when a person changed this scene's voiceover for the video. */
   edited: boolean;
   planned_seconds: number;
@@ -220,6 +222,7 @@ export function startVideo(store: ClientStore, setId: string, input: Partial<Vid
     n: i + 1, slide: s.n, frame: s.file, slide_revision: s.revision,
     on_screen_text: s.scene?.on_screen_text ?? item.draft!.script[i]?.on_screen_text ?? s.spec.headline,
     voiceover: s.scene?.voiceover ?? item.draft!.script[i]?.voiceover ?? "",
+    speaker: item.draft!.script[i]?.speaker,
     edited: false, planned_seconds: s.scene?.seconds ?? item.draft!.script[i]?.seconds ?? 4,
     speech_seconds: null, start: null, seconds: null, transition: null, captions: 0, layers: 0, revision: 1,
   }));
@@ -296,6 +299,9 @@ async function make(deps: VideoDeps, store: ClientStore, id: string, keep: (r: R
   const voice = o.voice ? (voices.find((v) => v.id === o.voice_id) ?? (o.voice_id ? null : voices[0] ?? (await defaultVoice()))) : null;
   if (o.voice && !voice) throw new Error(o.voice_id ? `The voice "${o.voice_id}" is not installed on this computer.` : "No text-to-speech voice was found on this computer (macOS 'say' or espeak-ng).");
   const say = deps.speak ?? speak;
+  // A conversation gets one voice per character.
+  const cast = voice && video.scenes.some((s) => s.speaker === "claude") ? castVoices(voices, voice, !!o.voice_id) : null;
+  const voiceFor = (s: VideoScene) => (cast ? (s.speaker === "claude" ? cast.claude : cast.human) : voice!);
   let wpm = o.speed;
   let speech: ({ file: string; seconds: number } | null)[] = [];
   let timeline = fitTimeline(video.scenes.map((s) => ({ planned: s.planned_seconds, speech: null })));
@@ -303,7 +309,7 @@ async function make(deps: VideoDeps, store: ClientStore, id: string, keep: (r: R
     speech = [];
     for (const [i, sc] of video.scenes.entries()) {
       progress(`Recording the voiceover for scene ${i + 1} of ${n}${attempt ? ` (faster, ${wpm} words a minute)` : ""}`, i, n, sc.n);
-      speech.push(voice && sc.voiceover.trim() ? await say(sc.voiceover.trim(), voice, wpm, join(cache, "voice")) : null);
+      speech.push(voice && sc.voiceover.trim() ? await say(sc.voiceover.trim(), voiceFor(sc), wpm, join(cache, "voice")) : null);
     }
     timeline = fitTimeline(video.scenes.map((s, i) => ({ planned: s.planned_seconds, speech: speech[i]?.seconds ?? null })));
     if (timeline.fits || !voice || wpm >= 220) break;
@@ -399,7 +405,7 @@ async function make(deps: VideoDeps, store: ClientStore, id: string, keep: (r: R
   const pace = sceneRows.filter((s) => s.speech_seconds && s.voiceover.split(/\s+/).length / s.speech_seconds > 3.4);
   qa.push({ name: "Narration pace is easy to follow", ok: !pace.length, detail: pace.length ? `Too fast in scene ${pace.map((s) => s.n).join(", ")}` : "Under 3.4 words a second in every scene" });
   qa.push({ name: "Transitions between scenes", ok: true, detail: `${n - 1} transitions: ${[...new Set(timeline.transitions.slice(0, n - 1))].join(", ")}` });
-  store.updateReelVideo(id, { scenes: sceneRows, seconds: timeline.seconds, qa, notes, voice: voice?.label ?? null });
+  store.updateReelVideo(id, { scenes: sceneRows, seconds: timeline.seconds, qa, notes, voice: cast ? `Human: ${cast.human.label} · Claude: ${cast.claude.label}` : voice?.label ?? null });
   video = store.reelVideo(id);
   const failed = qa.filter((c) => !c.ok);
   if (failed.length) {

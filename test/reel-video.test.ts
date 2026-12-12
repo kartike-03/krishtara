@@ -350,3 +350,15 @@ test("Remotion renders a real H.264 Reel from the composition", { skip: process.
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test("a conversation gets two voices: an Indian English voice for the Human and a different one for Claude", async () => {
+  const { castVoices } = await import("../src/tts.ts");
+  const v = (id: string) => ({ engine: "say", id, label: id });
+  const voices = [v("Daniel (English (UK))"), v("Samantha"), v("Aman"), v("Rishi")];
+  assert.deepEqual(castVoices(voices, voices[0]!, false, {}), { human: v("Aman"), claude: v("Daniel (English (UK))") });
+  // A chosen voice stays the Human's; Claude still differs.
+  assert.deepEqual(castVoices(voices, voices[1]!, true, {}), { human: v("Samantha"), claude: v("Daniel (English (UK))") });
+  assert.deepEqual(castVoices(voices, voices[0]!, false, { KISHTARA_CLAUDE_VOICE: "Rishi", KISHTARA_HUMAN_VOICE: "Samantha" }), { human: v("Samantha"), claude: v("Rishi") });
+  // Only one voice installed: both use it rather than failing.
+  assert.deepEqual(castVoices([v("Alex")], v("Alex"), false, {}), { human: v("Alex"), claude: v("Alex") });
+});

@@ -6,6 +6,8 @@ import { runSpecialist } from "./specialist.ts";
 import { Conflict, type ClientStore, type ContentItem } from "./store.ts";
 import { palette, TEMPLATES, visualSpec, type Palette } from "./visual.ts";
 import { GOAL, instagramSummary, strategistFindings } from "./growth.ts";
+import { characterBrief, readConfig } from "./characters.ts";
+import { readFileSync } from "node:fs";
 
 export { GOAL };
 export const CHECKLIST = [
@@ -29,11 +31,18 @@ const RULES = `Instagram rules:
 - No generic AI imagery such as robots, glowing brains or circuit patterns, no decorative gradients, and no clutter.
 - Organic growth only. No bought followers, follow-for-follow, engagement pods or misleading bait.
 - Never invent statistics, customers, testimonials, results or product features.
-- Everything must be producible by one person with a phone and free tools.
+- Everything must be producible by one person with KISHTARA's free tools: Character Studio clips of the two characters, Visual Studio graphics, screen recordings and a free editor.
 - Do not name a trending sound or claim something is trending, because you cannot check it.
 - Captions are at most 2,200 characters. Use 3 to 5 specific hashtags.
 - Mark any fact the KISHTARA team must still supply with double braces, like {{follower count}}. Fill-in templates for readers use [square brackets].
 - Each piece needs a hook that works without sound and one clear call to action.`;
+
+/** The team's creative direction and the fixed characters, read fresh so edits to the file apply to the next week. */
+const creative = () => {
+  let characters = "";
+  try { characters = `\n\nCHARACTER STUDIO: the only characters, animations and expressions available\n${characterBrief()}`; } catch { /* assets missing: the direction still applies */ }
+  return `${readFileSync(new URL("../prompts/creative-direction.md", import.meta.url), "utf8").trim()}${characters}`;
+};
 
 export const addDays = (date: string, days: number) => new Date(Date.parse(date) + days * 86_400_000).toISOString().slice(0, 10);
 
@@ -62,11 +71,38 @@ export function lint(kind: ContentItem["kind"], d: Draft, pillar = "", colours: 
   if (kind === "REEL" && d.script.length) {
     const seconds = d.script.reduce((n, s) => n + s.seconds, 0);
     const words = d.script.flatMap((s) => s.voiceover.split(/\s+/).filter(Boolean)).length;
-    if (seconds < 20 || seconds > 40) problems.push(`The Reel is ${seconds} seconds. It must be 20 to 40.`);
+    if (seconds < 25 || seconds > 45) problems.push(`The Reel is ${seconds} seconds. It must be 25 to 45.`);
     if (words > seconds * 3) problems.push(`The voiceover has ${words} words, which is too much for ${seconds} seconds.`);
     if (!d.script[0]!.on_screen_text.trim() || d.script[0]!.seconds > 3) problems.push("The first scene must show the hook as text and be at most 3 seconds, so that it lands within 2.");
     if (d.script.some((s) => !s.visual.trim())) problems.push("A scene has no visual direction.");
+    problems.push(...characterProblems(d));
   }
+  return problems;
+}
+
+/** Reels are Claude and Human conversations, directed only with what the Character Studio has. */
+function characterProblems(d: Draft): string[] {
+  let cfg;
+  try { cfg = readConfig(); } catch { return []; }
+  const problems: string[] = [];
+  const speaks = (who: string) => d.script.filter((s) => s.speaker === who && s.voiceover.trim()).length;
+  if (!speaks("claude") || speaks("human") < 2) problems.push("A Reel is a conversation: Claude must speak, and the Human must speak at least twice. Set speaker on every scene.");
+  if (d.script.some((s) => s.voiceover.trim() && (!s.speaker || s.speaker === "none"))) problems.push("A scene has a spoken line but no speaker.");
+  const named = { claude: cfg.characters.claude, human: cfg.characters.human };
+  const directions = d.script.map((s) => s.characters?.trim() ?? "");
+  if (directions.some((c) => !c)) problems.push("A scene has no character direction (shot, animation and expression).");
+  const unknown = new Set<string>();
+  for (const line of directions) {
+    for (const [, who, anim, expr] of line.matchAll(/\b(Claude|Human)\s*:\s*([A-Za-z]+)\s*,\s*([A-Za-z]+)/g)) {
+      const c = named[who!.toLowerCase() as "claude" | "human"];
+      if (!c.animations[anim!]) unknown.add(`${who} animation "${anim}"`);
+      if (!c.expressions[expr!]) unknown.add(`${who} expression "${expr}"`);
+    }
+  }
+  if (unknown.size) problems.push(`The Character Studio has no ${[...unknown].join(", ")}. Use only the listed names.`);
+  const shots = new Set(directions.map((c) => c.split(/[;,]/)[0]!.trim().toLowerCase()));
+  const poses = new Set(directions);
+  if (d.script.length >= 4 && (poses.size < Math.ceil(d.script.length / 2) || shots.size < 2)) problems.push("The characters barely change: vary the shot, animation and expression between scenes.");
   return problems;
 }
 
@@ -140,7 +176,7 @@ function asker(llm: Llm, store: ClientStore, projectId: string) {
       campaign_id: null,
       objective,
       business_context: "KISHTARA's own Instagram page. Use the Brand Brain.",
-      instructions: `${instructions}\n\n${RULES}`,
+      instructions: `${instructions}\n\n${RULES}\n\n${creative()}`,
       required_inputs: JSON.stringify(inputs),
       expected_output: "Put the structured deliverable in data and a short summary in output.",
       priority: "high",
@@ -237,8 +273,8 @@ async function draft(ask: Ask, store: ClientStore, start: string) {
     if (lost) throw new Error(`${lost} draft(s) were not returned. Run the week again to finish them.`);
   };
   const done = await Promise.allSettled([
-    write("POST", "copywriter", "Write the feed posts. Choose single_image or carousel for each. Every post needs a hook that stops the scroll, something useful to learn, a clear visual for each slide and an actionable takeaway."),
-    write("REEL", "video_producer", "Write the Reel scripts, with caption and creative brief. Set format to reel. Each lasts 20 to 40 seconds in total. The first scene is at most 3 seconds and puts the hook on screen and in the voiceover. Give every scene its seconds, visual direction, voiceover and on-screen text. Keep the voiceover under 2.5 words per second."),
+    write("POST", "copywriter", "Write the feed posts, following the creative direction. Choose single_image or carousel for each; carousels follow its slide structure. Every post needs a hook that stops the scroll, something useful to learn, a specific visual for each slide (with a character moment in characters where one fits) and an actionable takeaway."),
+    write("REEL", "video_producer", "Write each Reel as a scene-by-scene conversation between Claude and the Human, following the creative direction's five-part structure. Set format to reel. Each lasts 25 to 45 seconds in total. The first scene is at most 3 seconds and puts the hook on screen and in the voiceover. Give every scene its seconds, visual direction (camera, action, props or overlays), voiceover (the line spoken in that scene), on-screen text, speaker, and characters (the shot plus each visible character's animation and expression, from the listed names only). Both characters speak, and the Human speaks more than once. Keep the spoken words under 2.5 per second."),
   ]);
   for (const d of done) if (d.status === "rejected") throw d.reason;
 }
@@ -249,7 +285,7 @@ async function review(ask: Ask, store: ClientStore, start: string, mayRevise: bo
   const { data } = await ask(
     "brand_guardian",
     `Brand check of ${items.length} item(s), week from ${start}`,
-    "Check every item against the Brand Brain and the rules. Use revise only for a real problem: not clearly about AI marketing or KISHTARA, an unsupported claim or feature, the wrong voice, a broken rule, a visual direction that breaks the visual identity, or a weak hook. Say exactly what to change. For a pass, findings can be empty.",
+    "Check every item against the Brand Brain, the rules and the creative direction, and answer its ten quality-check questions for each one. Use revise for a real problem: not clearly about AI marketing or KISHTARA, an unsupported claim or feature, the wrong voice, a broken rule, a visual direction that breaks the visual identity or needs assets that do not exist, or any quality-check answer that is no (for example a weak hook, flat or unnatural dialogue, characters just standing and talking, a lecture, no interactive moment, or an ending that falls flat). Name the failed questions and say exactly what to change. For a pass, findings can be empty.",
     { items: items.map(({ id, kind, plan, draft, feedback }) => ({ id, kind, plan, draft, person_asked_for: feedback })) },
     z.object({ reviews: z.array(z.object({ id: z.string(), verdict: z.enum(["pass", "revise"]), findings: z.string() })) }),
   );
