@@ -18,8 +18,8 @@ import { createApiLlm, type Llm } from "./llm.ts";
 import { Conflict, NotFound, Store } from "./store.ts";
 import { draftPreview, palette, templateGallery } from "./visual.ts";
 import type { Renderer } from "./render.ts";
-import { decideVideo, exportVideoZip, makeWeekReels, regenerateScene, runVideo, SceneEdit, startVideo, VideoOptions, videoFile, videoReady, videoState, type VideoDeps } from "./reel-video.ts";
-import { cancelRender, createProduction, decideProduction, editProduction, getProduction, isRunning, lineAudio, listProductions, productionFile, ProductionDecision, ProductionEdit, recoverProductions, startRender, type ProductionDeps } from "./reel-production.ts";
+import { decideVideo, exportVideoZip, listMusic, makeWeekReels, regenerateScene, runVideo, SceneEdit, startVideo, VideoOptions, videoFile, videoReady, videoState, type VideoDeps } from "./reel-video.ts";
+import { cancelRender, createProduction, decideProduction, editProduction, getProduction, isRunning, lineAudio, listProductions, productionFile, ProductionDecision, ProductionEdit, PROP_LABELS, recoverProductions, sceneClip, startRender, type ProductionDeps } from "./reel-production.ts";
 import { currentCast, elevenConfigured, elevenModel, elevenVoices, localVoices, saveCast, VoiceCast } from "./voice-engine.ts";
 import { characterFile, characterLibrary, CHARACTER_ROOT, ClipRequest, clipVideo, findBlender, listClips, recoverClips, startClip, type ClipDeps } from "./characters.ts";
 import { decideVisuals, editSlide, exportZip, regenerateSlide, rendererReady, runVisuals, setFile, SlideEdit, startVisuals, studioState, type StudioDeps } from "./studio.ts";
@@ -261,6 +261,8 @@ export function createApp(store: Store, llm: Llm, engine: EngineStatus = async (
           elevenlabs: { configured: elevenConfigured(production.voice.env), model: elevenModel(production.voice.env) },
           blender: !!(production.blender ?? findBlender)(),
           approved_reels: client.listContent().filter((i) => i.kind === "REEL" && i.draft && ["APPROVED", "PUBLISHED"].includes(i.status)).map((i) => ({ id: i.id, date: i.date, topic: i.plan.topic })),
+          props: PROP_LABELS,
+          music: listMusic(production.musicDir).map((m) => ({ file: m.file, title: m.title, artist: m.artist, license: m.license })),
         };
       case "GET clients/:id/voices": {
         const provider = new URL(req.url ?? "/", "http://localhost").searchParams.get("provider");
@@ -488,7 +490,10 @@ export function createApp(store: Store, llm: Llm, engine: EngineStatus = async (
         const [, , id, ...rest] = path.split("/");
         const name = decodeURIComponent(rest.join("/"));
         const line = name.match(/^line\/(\d+)\.wav$/);
-        const file = line ? lineAudio(production, id!, Number(line[1])) : productionFile(production, id!, name);
+        const scene = name.match(/^scene\/(\d+)-(preview|final)\.mp4$/);
+        const file = line ? lineAudio(production, id!, Number(line[1]))
+          : scene ? sceneClip(production, id!, Number(scene[1]), scene[2] as "preview" | "final")
+          : productionFile(production, id!, name);
         if (!file) throw new NotFound("Not found");
         const type = file.endsWith(".mp4") ? "video/mp4" : file.endsWith(".wav") ? "audio/wav" : "image/png";
         const size = statSync(file).size;

@@ -1,11 +1,11 @@
 /// <reference lib="dom" />
 import { createHash } from "node:crypto";
-import { copyFileSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { copyFileSync, existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { z } from "zod";
 import type { ReelLayer, ReelProps, ReelScene, Rect, Transition } from "../remotion/types.ts";
 import { explainError, type Llm } from "./llm.ts";
-import { ffmpeg, findTool, runOk } from "./media-tools.ts";
+import { ffmpeg, findTool, removeTempInside, runOk } from "./media-tools.ts";
 import { decodePng } from "./png.ts";
 import { muxAudio, verifyVideo, type Check } from "./reel-audio.ts";
 import { renderSilentVideo } from "./reel-render.ts";
@@ -523,7 +523,7 @@ export function exportVideoZip(root: string, store: ClientStore, id: string): { 
   files.push({ name: "video.json", data: Buffer.from(JSON.stringify(videoJson(store, v), null, 2)) });
   return { name: `kishtara-${item.date}-reel-${v.dir.split(/[\\/]/).at(-1)}${v.status === "APPROVED" ? "" : "-not-approved"}.zip`, data: zip(files) };
 }
-export function removeWork(root: string, v: ReelVideo) { rmSync(join(root, v.dir, "work"), { recursive: true, force: true }); }
+export function removeWork(root: string, v: ReelVideo) { removeTempInside(join(root, v.dir), join(root, v.dir, "work"), /^work$/); }
 
 /** What the dashboard shows. `outdated` means the script or frames changed after the video was made. */
 export function videoState(store: ClientStore) {

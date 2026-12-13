@@ -126,10 +126,11 @@ export async function saveCast(deps: VoiceDeps, cast: VoiceCast): Promise<VoiceC
 }
 
 /** Speaks one line with one character's voice, from the cache when it was made before. */
-export async function speakLine(deps: VoiceDeps, text: string, voice: VoiceRef): Promise<LineAudio> {
+export async function speakLine(deps: VoiceDeps, text: string, voice: VoiceRef, take = 1): Promise<LineAudio> {
   const env = deps.env ?? process.env;
   const model = voice.provider === "elevenlabs" ? elevenModel(env) : "local";
-  const key = createHash("sha256").update(JSON.stringify([voice.provider, voice.id, model, text])).digest("hex").slice(0, 20);
+  // Take 1 keeps the original cache key; later takes get their own files beside it.
+  const key = createHash("sha256").update(JSON.stringify(take > 1 ? [voice.provider, voice.id, model, text, take] : [voice.provider, voice.id, model, text])).digest("hex").slice(0, 20);
   const dir = join(deps.cacheDir, voice.provider);
   mkdirSync(dir, { recursive: true });
   const wav = join(dir, `${key}.wav`);

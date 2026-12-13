@@ -1,7 +1,7 @@
 import { spawn } from "node:child_process";
-import { existsSync } from "node:fs";
+import { existsSync, realpathSync, rmSync } from "node:fs";
 import { createRequire } from "node:module";
-import { delimiter, dirname, join } from "node:path";
+import { basename, delimiter, dirname, join, resolve, sep } from "node:path";
 
 /**
  * Finds and runs the free local tools the Reel video engine needs: FFmpeg and FFprobe. Uses the
@@ -68,4 +68,18 @@ export async function mediaSeconds(file: string): Promise<number> {
   const s = Number(r.stdout.trim());
   if (!Number.isFinite(s) || s <= 0) throw new Error(`Could not read the length of ${file.split(/[\\/]/).at(-1)}.`);
   return s;
+}
+
+/**
+ * Deletes a temporary folder only when it is verifiably inside `base`: never `base` itself, never a path
+ * outside it (symlinks are resolved first), and only when its name matches `name`. Returns false when
+ * there is nothing to delete. Used for render frame folders and other scratch work, never for assets.
+ */
+export function removeTempInside(base: string, target: string, name: RegExp): boolean {
+  if (!base || !target || !existsSync(base) || !existsSync(target)) return false;
+  const root = realpathSync(resolve(base));
+  const real = realpathSync(resolve(target));
+  if (real === root || !real.startsWith(root + sep) || !name.test(basename(real))) throw new Error(`Refusing to delete ${target}: it is not a temporary folder inside ${base}.`);
+  rmSync(real, { recursive: true, force: true });
+  return true;
 }

@@ -8,11 +8,11 @@
  */
 import { spawn } from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
-import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { join, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { z } from "zod";
-import { ffmpeg, ffprobe, run, runOk } from "./media-tools.ts";
+import { ffmpeg, ffprobe, removeTempInside, run, runOk } from "./media-tools.ts";
 
 export const CHARACTER_ROOT = fileURLToPath(new URL("../assets/characters/", import.meta.url));
 
@@ -255,7 +255,7 @@ async function renderClip(deps: ClipDeps, clip: Clip): Promise<void> {
     const seconds = Number(info.format?.duration ?? 0);
     if (!s || s.width !== q.width || s.height !== q.height || Math.abs(seconds - clip.request.seconds) > 0.1) throw new Error("The encoded clip did not match the requested size or length.");
     await runOk(ffmpeg(), ["-v", "error", "-i", out, "-f", "null", "-"], { timeoutMs: 300_000 });
-    rmSync(frames, { recursive: true, force: true });
+    removeTempInside(dir, frames, /^frames$/); // the encoded, verified clip.mp4 stays
     update({ status: "READY", file: "clip.mp4", seconds, progress: { done: expected, total: expected }, finished_at: new Date().toISOString() });
   } catch (error) {
     update({ status: "FAILED", error: (error as Error).message, finished_at: new Date().toISOString() });

@@ -273,3 +273,27 @@ npm run characters:textures           # only if the K emblem artwork changes
 ```
 
 `KISHTARA_BLENDER_E2E=1 npm test` also renders a real clip through Blender.
+
+## Reel Production (Claude and Human, free and local)
+
+An approved Reel script becomes an animated Reel with both 3D characters. Everything runs on this computer: Blender for the scenes, FFmpeg for sound and assembly, Chrome for subtitles. Nothing is ever posted; you download the MP4 and publish it yourself.
+
+1. **Approve the script** in Approvals as usual.
+2. **Plan scenes** in **Reel Production**. Each line becomes a scene with its speaker, voice, animation, expression, camera shot and move, a 3D story prop and a transition. Shots never repeat back to back.
+3. **Render preview** (540 × 960, about half a second of rendering per frame), check it, then **Render final** (1080 × 1920, about 6–7 seconds per frame). Cancel at any time; finished voices and scenes are kept.
+4. **Approve** the final Reel (it must pass every check), then download it.
+
+What goes into a Reel:
+
+- **Voices:** Claude and the Human each keep one voice across every Reel. The free Mac voices are used by default. ElevenLabs is used when you add `ELEVENLABS_API_KEY` to `.env` and choose two voices under **Change voices**; the key never leaves the server. **New take** records a line again beside the old take.
+- **Lip-sync:** mouths open with the loudness of each line and close in the gaps. It is not phoneme-accurate.
+- **Story props:** ten branded 3D props, chosen from the scene's visual direction (then its on-screen text, then the line): analytics dashboard, growth bars, funnel, blueprint, content machine, empty client chair, falling papers, phone grid, checklist and command centre. Change or remove one per scene.
+- **Transitions:** a straight cut, or a 0.2-second dip through brand burgundy when a new prop arrives. The Reel fades in and out the same way.
+- **Subtitles:** speaker-labelled (CLAUDE / HUMAN), keywords emphasised, inside Instagram's safe area. Small, medium or large; lower third or middle.
+- **Sound effects:** a pop when a prop arrives and a soft whoosh on each dip, synthesised by FFmpeg (no samples, so no licences), mixed well under the voices. They can be switched off.
+- **Music (optional):** only a track listed with its licence in `brand/music/music.json`. It ducks under the voices and fades in and out.
+- **Quality checks:** size, 30 fps, H.264 + AAC, length, audio present and in sync, a full decode, no black frames, no clipping, lip movement in every spoken scene, the right voice for each character, subtitles, and every scene rendered. A Reel that fails a check shows why and cannot be approved.
+
+Only what changes is redone: editing a line re-records that line and re-renders that scene; a camera, prop or animation change re-renders one scene; transitions, subtitles, music and sound effects only re-assemble the Reel. Productions are saved in `output/productions/<id>/`; earlier scene renders and voice takes stay on disk.
+
+`KISHTARA_PRODUCTION_E2E=1 npm test` renders a real Reel through Blender.

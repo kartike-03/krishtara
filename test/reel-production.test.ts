@@ -8,11 +8,11 @@ import { findBlender } from "../src/characters.ts";
 import type { Draft } from "../src/domain.ts";
 import { actOnContent } from "../src/instagram.ts";
 import { captions, frameLoudness, mouthCurve, readSamples, wordTimes } from "../src/lipsync.ts";
-import { ffmpeg, run, runOk } from "../src/media-tools.ts";
+import { ffmpeg, removeTempInside, run, runOk } from "../src/media-tools.ts";
 import { findChrome } from "../src/render.ts";
 import {
-  cancelRender, captionHtml, createProduction, decideProduction, editProduction, getProduction, listProductions, planScenes,
-  recoverProductions, startRender, type Production, type ProductionDeps,
+  cancelRender, captionHtml, createProduction, decideProduction, editProduction, getProduction, listProductions, pickProp, planScenes,
+  recoverProductions, soundCues, soundEffects, startRender, type Production, type ProductionDeps,
 } from "../src/reel-production.ts";
 import { createApp } from "../src/server.ts";
 import { Store } from "../src/store.ts";
@@ -40,7 +40,12 @@ test("the Scene Planner turns the conversation into varied scenes with only real
   assert.ok(new Set(scenes.map((s) => s.camera.move)).size >= 3, "camera moves vary");
   assert.equal(scenes[3]!.camera.move, "static", "a one-second beat holds still");
   assert.deepEqual(scenes[0]!.props, ["an empty client chair"]);
-  assert.match(scenes[0]!.background, /not rendered yet/);
+  // Story props act out the line: the empty chair, then invoices; a new prop arrives with a burgundy dip.
+  assert.deepEqual(scenes.map((s) => s.prop), ["chair", "papers", null, null]);
+  assert.match(scenes[0]!.background, /Empty client chair \(3D/);
+  assert.deepEqual(scenes.map((s) => s.transition), ["cut", "dip", "cut", "cut"]);
+  for (const s of scenes.filter((x) => x.prop)) assert.ok(!/close/.test(s.camera.shot), `scene ${s.n}'s prop stays in frame (${s.camera.shot})`);
+  assert.deepEqual(scenes[1]!.sound_effects, ["pop as the papers appears", "soft whoosh on the transition"]);
   for (const s of scenes) for (const k of ["id", "environment", "lighting", "transition", "sound_effects", "gesture" in s.claude ? "visual" : "x"]) assert.ok(k in s, k);
 });
 
@@ -113,6 +118,60 @@ test("ElevenLabs: lines are generated once with timings, retried on rate limits,
   rmSync(dir, { recursive: true, force: true });
 });
 
+test("story props are picked from the scene's words and never repeated back to back", () => {
+  assert.equal(pickProp("Claude points at a floating dashboard of engagement metrics"), "dashboard");
+  assert.equal(pickProp("The Human throws random posts into a machine"), "machine");
+  assert.equal(pickProp("A funnel catches leads"), "funnel");
+  assert.equal(pickProp("Claude runs the command centre"), "command_center");
+  assert.equal(pickProp("They stand and talk"), null);
+  // Two matches: the one used in the previous scene is skipped.
+  assert.equal(pickProp("strategy dashboard", "blueprint"), "dashboard");
+  assert.equal(pickProp("strategy only", "blueprint"), "blueprint", "a single fitting prop may repeat rather than show nothing");
+  // The visual direction outranks a word in the dialogue.
+  assert.equal(pickProp(["Claude points at a floating dashboard", "", "", "Likes don't pay invoices"]), "dashboard");
+  assert.equal(pickProp(["Claude hops onto the plinth", "", "", "Likes don't pay invoices"]), "papers");
+});
+
+test("sound effects: a pop when a prop arrives and a whoosh on each dip, timed to the scene starts", () => {
+  const scenes = planScenes(DRAFT);
+  const p = { scenes, state: [60, 90, 75, 30].map((frames) => ({ frames })) } as unknown as Production;
+  assert.deepEqual(soundCues(p).map((c) => [c.kind, Number(c.at.toFixed(3))]), [["pop", 0.133], ["whoosh", 1.75], ["pop", 2.133]]);
+});
+
+test("the generated effects are real, short audio files made once and reused", async () => {
+  const root = mkdtempSync(join(tmpdir(), "kishtara-sfx-"));
+  const deps = { root } as ProductionDeps;
+  const first = await soundEffects(deps);
+  for (const f of Object.values(first)) {
+    const info = JSON.parse((await run("ffprobe", ["-v", "error", "-show_entries", "format=duration", "-of", "json", f])).stdout);
+    assert.ok(Number(info.format.duration) > 0.1 && Number(info.format.duration) < 0.6, f);
+  }
+  const mtime = (await import("node:fs")).statSync(first.pop).mtimeMs;
+  await soundEffects(deps);
+  assert.equal((await import("node:fs")).statSync(first.pop).mtimeMs, mtime, "not re-made");
+  rmSync(root, { recursive: true, force: true });
+});
+
+test("temporary folders are only deleted when they are verifiably inside their job folder", () => {
+  const base = mkdtempSync(join(tmpdir(), "kishtara-guard-"));
+  const frames = join(base, "scenes", "scene-01-preview-frames");
+  mkdirSync(frames, { recursive: true });
+  const asset = join(base, "scene-01-frames.mp4");
+  mkdirSync(asset);
+  const outside = mkdtempSync(join(tmpdir(), "kishtara-outside-"));
+  assert.throws(() => removeTempInside(base, base, /.*/), /Refusing/, "never the job folder itself");
+  assert.throws(() => removeTempInside(base, outside, /.*/), /Refusing/, "never a folder outside it");
+  assert.throws(() => removeTempInside(base, join(base, "scenes", "..", "..", outside.split("/").pop()!), /.*/), /Refusing/, "no escaping with ..");
+  assert.throws(() => removeTempInside(base, asset, /-frames$/), /Refusing/, "only folders with the expected name");
+  assert.equal(removeTempInside("", frames, /-frames$/), false, "an empty base deletes nothing");
+  assert.equal(removeTempInside(base, join(base, "missing-frames"), /-frames$/), false);
+  assert.ok(existsSync(asset) && existsSync(outside));
+  assert.equal(removeTempInside(base, frames, /-frames$/), true);
+  assert.ok(!existsSync(frames) && existsSync(join(base, "scenes")));
+  rmSync(base, { recursive: true, force: true });
+  rmSync(outside, { recursive: true, force: true });
+});
+
 /** A stand-in for Blender: writes the requested number of frames at the requested size, as real PNGs. */
 function fakeBlender(opts: { colour?: string; calls?: string[]; hang?: boolean } = {}): ProductionDeps["runBlender"] {
   return async (_bin, args, onLine, signal) => {
@@ -176,12 +235,31 @@ test("end to end: voices, lip-sync, scenes, captions and composition give a chec
   // Scene lengths follow the audio: lead-in + line + tail.
   assert.ok(done.state[0]!.frames! >= 45);
   assert.equal(calls.length, 4, "four scenes rendered");
+  assert.deepEqual(calls.map((f) => JSON.parse(readFileSync(f, "utf8")).prop ?? null), ["chair", "papers", null, null], "the props reach Blender");
+  assert.ok(out.effects! >= 3, "pops and a whoosh were mixed in");
+  // Transitions and subtitle style are applied when the Reel is put together: no scene renders again.
+  editProduction(deps, p.id, { action: "edit_scene", scene: 3, transition: "dip" });
+  editProduction(deps, p.id, { action: "subtitle_style", size: "large", position: "middle" });
+  startRender(deps, client, p.id, "preview");
+  const restyled = await settle(deps, p.id);
+  assert.equal(restyled.status, "PREVIEW_READY", restyled.error ?? "");
+  assert.equal(calls.length, 4, "no scene was rendered again");
+  assert.deepEqual(restyled.outputs.preview!.checks.filter((c) => !c.ok), []);
+  // A new take is recorded beside the old one; the old recording stays on disk.
+  const oldTake = restyled.state[0]!.audio!.file;
+  editProduction(deps, p.id, { action: "regenerate_line", scene: 1 });
+  startRender(deps, client, p.id, "preview");
+  const retaken = await settle(deps, p.id);
+  assert.equal(retaken.status, "PREVIEW_READY", retaken.error ?? "");
+  assert.notEqual(retaken.state[0]!.audio!.file, oldTake);
+  assert.ok(existsSync(oldTake), "the earlier take was kept");
+  assert.equal(calls.length, 5, "only the re-recorded scene rendered again");
   // Edit one scene: only that scene renders again.
   editProduction(deps, p.id, { action: "edit_scene", scene: 2, shot: "duo_wide", claude: { expression: "Happy" } });
   assert.throws(() => editProduction(deps, p.id, { action: "edit_scene", scene: 2, claude: { animation: "Moonwalk" } }), /no animation called Moonwalk/);
   startRender(deps, client, p.id, "preview");
   assert.equal((await settle(deps, p.id)).status, "PREVIEW_READY");
-  assert.equal(calls.length, 5, "only the edited scene was rendered again");
+  assert.equal(calls.length, 6, "only the edited scene was rendered again");
   // Final, then a person decides.
   startRender(deps, client, p.id, "final");
   const final = await settle(deps, p.id);
@@ -240,6 +318,30 @@ test("the local cast defaults to two different voices when the computer has more
   rmSync(dir, { recursive: true, force: true });
 });
 
+test("licensed music ducks under the voices and the Reel still passes every check", { skip: noChrome, timeout: 300_000 }, async () => {
+  const { client, deps, cleanup } = await setup();
+  const musicDir = join(deps.root, "music");
+  mkdirSync(musicDir);
+  await runOk(ffmpeg(), ["-v", "error", "-y", "-f", "lavfi", "-i", "sine=f=220:d=4:r=48000", "-c:a", "libmp3lame", join(musicDir, "bed.mp3")]);
+  (await import("node:fs")).writeFileSync(join(musicDir, "music.json"), JSON.stringify([{ file: "bed.mp3", title: "Bed", artist: "Test", license: "CC0 1.0", source: "made for the test" }]));
+  const withMusic = { ...deps, musicDir };
+  const p = await createProduction(withMusic, client, "item_reel");
+  assert.throws(() => editProduction(withMusic, p.id, { action: "music", file: "other.mp3", volume: 0.5 }), /licence/);
+  editProduction(withMusic, p.id, { action: "music", file: "bed.mp3", volume: 1 });
+  startRender(withMusic, client, p.id, "preview");
+  const done = await settle(withMusic, p.id);
+  assert.equal(done.status, "PREVIEW_READY", done.error ?? "");
+  const out = done.outputs.preview!;
+  assert.deepEqual(out.checks.filter((c) => !c.ok), [], "no clipping, in sync, right length");
+  assert.match(out.music!, /Bed by Test \(CC0 1.0\)/);
+  // The bed stays well under the dialogue: the last second (music only, after the voices) is far quieter than the whole.
+  const loud = async (args: string[]) => Number((await run(ffmpeg(), ["-hide_banner", ...args, "-i", out.file, "-af", "volumedetect", "-f", "null", "-"])).stderr.match(/mean_volume:\s*(-?[\d.]+)/)![1]);
+  const whole = await loud([]);
+  const tail = await loud(["-sseof", "-0.6"]);
+  assert.ok(whole - tail > 6, `music under voices: whole ${whole} dB, music-only tail ${tail} dB`);
+  cleanup();
+});
+
 test("the Reel Production routes: plan, render, stream with ranges, and refuse other files", { skip: noChrome, timeout: 300_000 }, async () => {
   const { store, client, deps, cleanup } = await setup();
   const app = createApp(store, (async () => { throw new Error("no model calls"); }) as any, undefined, { outputDir: deps.root, production: deps }).listen(0, "127.0.0.1");
@@ -257,6 +359,14 @@ test("the Reel Production routes: plan, render, stream with ranges, and refuse o
     const part = await fetch(`${base}/production/${id}/reel-preview.mp4`, { headers: { range: "bytes=0-99" } });
     assert.equal(part.status, 206);
     assert.equal((await fetch(`${base}/production/${id}/line/1.wav`)).headers.get("content-type"), "audio/wav");
+    const clip = await fetch(`${base}/production/${id}/scene/2-preview.mp4`);
+    assert.equal(clip.status, 200, "one scene's clip for the Preview Studio");
+    assert.equal(clip.headers.get("content-type"), "video/mp4");
+    assert.equal((await fetch(`${base}/production/${id}/scene/2-final.mp4`)).status, 404, "no final render yet");
+    assert.equal((await fetch(`${base}/production/${id}/scene/9-preview.mp4`)).status, 404);
+    assert.equal(Object.keys(state.props).length, 10, "the Scene Studio lists the ten props");
+    assert.deepEqual(state.music, [], "no music is offered without a licensed track");
+    assert.equal((await post(`productions/${id}`, { action: "music", file: "song.mp3", volume: 0.5 })).status, 409, "unlisted music is refused");
     assert.equal((await fetch(`${base}/production/${id}/production.json`)).status, 404, "the job record is not served");
     assert.equal((await fetch(`${base}/production/${id}/..%2F..%2Fk.db`)).status, 404);
     assert.equal((await post(`productions/${id}`, { action: "approve" })).status, 409, "a preview cannot be approved");
