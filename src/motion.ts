@@ -104,6 +104,7 @@ export function rulesPlan(scenes: SceneText[]): SceneDirection[] {
 
 export const DIRECTOR_RULES = `You direct the motion graphics and sound beats of a KISHTARA Instagram Reel: a funny, useful conversation between Claude (the orange block AI) and the Human (a young entrepreneur).
 The characters are 3D and already animated. Your graphics appear beside them and must SHOW what they are talking about, so the Reel is not just two characters talking.
+Scene 1 must give context: a viewer arriving cold must see the situation (who asked what, and what happened) within 2 seconds, for example a "POV:" title plus the request typing itself. Do not show a result before its setup.
 For each scene choose 1-2 graphics (3 at most) from the library that act out the line and the scene's visual direction:
 - title: a short kinetic headline (use the scene's on-screen text or a few of its words)
 - card: a short card of 1-4 lines
@@ -202,9 +203,12 @@ export function layersFor(graphics: Graphic[], zone: Zone, u: number, lineStart:
   const span = Math.max(1, lineEnd - lineStart);
   const p = (body: string, align: "center" | "start" = "center") => page(body, zone, u, align);
   const add = (html: string, start: number, anim: Anim, end = sceneEnd, pop = false) => layers.push({ html, start: Math.min(start, sceneEnd - 0.3), end, anim, fadeOut: end >= sceneEnd - 0.01, pop });
-  // With two graphics, the second arrives about halfway through the line.
+  // With two graphics, the second arrives about halfway through the line. In a wide zone they stack; in a
+  // narrow one (close-ups) there is room for one, so each graphic gives way to the next.
+  const startOf = (gi: number) => lineStart + (graphics[gi]!.at ?? (gi === 0 ? 0.1 : Math.min(span * 0.45, 2.2)));
   graphics.forEach((g, gi) => {
-    const t0 = lineStart + (g.at ?? (gi === 0 ? 0.1 : Math.min(span * 0.45, 2.2)));
+    const t0 = startOf(gi);
+    const from = layers.length;
     const steps = (n: number) => Array.from({ length: n }, (_, i) => t0 + 0.35 + i * Math.min(0.75, Math.max(0.3, (lineEnd - t0 - 0.35) / n)));
     const stack = graphics.length > 1 && zone.h > 400; // two graphics share the wide zone
     const half = (body: string) => (stack ? `<div style="position:absolute;left:0;right:0;${gi === 0 ? "top:0" : "bottom:0"};height:50%;display:flex;align-items:center;justify-content:center">${body}</div>` : body);
@@ -264,6 +268,12 @@ export function layersFor(graphics: Graphic[], zone: Zone, u: number, lineStart:
       case "stat":
         add(p(half(`<div class="stat">${esc(g.value)}</div><div class="sl">${esc(g.label)}</div>`)), t0, "slam", sceneEnd, true);
         break;
+    }
+    if (!(graphics.length > 1 && zone.h > 400) && gi + 1 < graphics.length) {
+      const until = Math.max(t0 + 0.4, startOf(gi + 1));
+      const mine = layers.splice(from).filter((l) => l.start < until - 0.05);
+      for (const l of mine) if (l.end > until) { l.end = until; l.fadeOut = true; }
+      layers.push(...mine);
     }
   });
   return layers.sort((a, b) => a.start - b.start);

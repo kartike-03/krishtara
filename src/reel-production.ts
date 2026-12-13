@@ -19,7 +19,7 @@ import { captions as makeCaptions, FPS, frameLoudness, mouthCurve, readSamples, 
 import { ffmpeg, ffprobe, mediaSeconds, removeTempInside, run, runOk } from "./media-tools.ts";
 import { listMusic } from "./reel-video.ts";
 import type { Llm } from "./llm.ts";
-import { BEAT_PAUSE, directMotion, drawLayer, FADE, layersFor, motion, zoneFor, type Anim, type Beat, type Graphic, type SceneDirection } from "./motion.ts";
+import { BEAT_PAUSE, BEATS, directMotion, drawLayer, FADE, Graphic as GraphicSchema, layersFor, motion, zoneFor, type Anim, type Beat, type Graphic, type SceneDirection } from "./motion.ts";
 import { openRenderer, type Renderer } from "./render.ts";
 import { brandAssets } from "./slides.ts";
 import { Conflict, NotFound, type ClientStore } from "./store.ts";
@@ -60,6 +60,8 @@ export interface PlannedScene {
   sound_effects: string[];
   visual: string;
   planned_seconds: number;
+  /** Render seed; kept when scenes are inserted or removed so unchanged scenes reuse their renders. */
+  seed?: number;
 }
 export interface SceneState {
   audio: { file: string; seconds: number; voice: VoiceRef; timed: boolean; captions: Caption[] } | null;
@@ -295,6 +297,11 @@ export async function createProduction(deps: ProductionDeps, store: ClientStore,
   return p;
 }
 
+/** Gives scenes their order numbers and ids again after an insert or a removal (render seeds stay). */
+function renumber(p: Production) {
+  p.scenes.forEach((s, i) => { s.n = i + 1; s.id = `scene-${String(i + 1).padStart(2, "0")}`; });
+}
+
 /** Puts the motion plan on the scenes. A scene with two or more graphics drops its desk prop to stay uncluttered. */
 export function applyDirection(scenes: PlannedScene[], plan: SceneDirection[]) {
   for (const s of scenes) {
@@ -383,6 +390,7 @@ export const ProductionEdit = z.discriminatedUnion("action", [
   z.object({ action: z.literal("edit_scene"), scene: z.number().int().min(1), shot: z.enum(SHOTS).optional(), move: z.enum(MOVES).optional(),
     prop: z.enum(PROPS).nullable().optional(), transition: z.enum(TRANSITIONS).optional(),
     beat: z.enum(["none", "boom", "riser", "ding", "dun_dun"]).optional(), music_drop: z.boolean().optional(), punch_in: z.boolean().optional(),
+    graphics: z.array(GraphicSchema).max(3).optional(), on_screen_text: z.string().max(200).optional(),
     claude: z.object({ animation: z.string(), expression: z.string() }).partial().optional(),
     human: z.object({ animation: z.string(), expression: z.string() }).partial().optional() }),
   z.object({ action: z.literal("regenerate_line"), scene: z.number().int().min(1) }),
@@ -391,6 +399,13 @@ export const ProductionEdit = z.discriminatedUnion("action", [
   z.object({ action: z.literal("music"), file: z.string().max(200).nullable(), volume: z.number().min(0).max(1).default(0.5) }),
   z.object({ action: z.literal("sound_effects"), on: z.boolean() }),
   z.object({ action: z.literal("cast"), claude: VoiceRef, human: VoiceRef }),
+  z.object({
+    action: z.literal("insert_scene"), after: z.number().int().min(0).describe("0 puts it first"),
+    speaker: z.enum(["claude", "human"]), dialogue: z.string().trim().min(1).max(300), on_screen_text: z.string().max(80).default(""),
+    visual: z.string().max(400).default(""), characters: z.string().max(200).default(""),
+    graphics: z.array(GraphicSchema).max(3).optional(), beat: z.enum(BEATS).default("none"), music_drop: z.boolean().default(false), punch_in: z.boolean().default(false),
+  }),
+  z.object({ action: z.literal("remove_scene"), scene: z.number().int().min(1) }),
 ]);
 
 /** Changes one scene or line. Only what changed is redone on the next render. */
@@ -424,6 +439,9 @@ export function editProduction(deps: ProductionDeps, id: string, edit: z.infer<t
     if (edit.beat) applyDirection([s], [{ scene: s.n, graphics: s.graphics ?? [], beat: edit.beat, music_drop: edit.music_drop ?? (edit.beat !== "none" && !!s.music_drop), punch_in: edit.punch_in ?? !!s.punch_in }]);
     if (edit.music_drop !== undefined) s.music_drop = edit.music_drop && (s.beat ?? "none") !== "none";
     if (edit.punch_in !== undefined) s.punch_in = edit.punch_in;
+    // Graphics and on-screen text are drawn when the Reel is put together, so they never re-render the scene.
+    if (edit.graphics) s.graphics = edit.graphics;
+    if (edit.on_screen_text !== undefined) s.on_screen_text = edit.on_screen_text;
     // Transitions and beats are applied when the Reel is put together (a beat also lengthens its scene by the
     // pause, which re-renders that scene); camera, prop and character changes re-render the scene.
     const visual = !!(edit.shot || edit.move || edit.prop !== undefined || edit.claude || edit.human);
@@ -450,6 +468,26 @@ export function editProduction(deps: ProductionDeps, id: string, edit: z.infer<t
     p.music = edit.file ? { file: edit.file, volume: edit.volume } : null;
   } else if (edit.action === "sound_effects") {
     p.sound_effects = edit.on;
+  } else if (edit.action === "insert_scene") {
+    if (edit.after > p.scenes.length) throw new Conflict(`There are only ${p.scenes.length} scenes.`);
+    // Plan the new line like any other (shot, animation, prop), then give it the direction it came with.
+    const draftLike = { script: [{ seconds: 3, visual: edit.visual, voiceover: edit.dialogue, on_screen_text: edit.on_screen_text, speaker: edit.speaker, characters: edit.characters }] } as unknown as Draft;
+    const planned = planScenes(draftLike, deps.characterRoot)[0]!;
+    const prev = p.scenes[edit.after - 1];
+    if (prev && planned.camera.shot === prev.camera.shot) planned.camera.shot = planned.camera.shot === "duo_medium" ? "low_angle" : "duo_medium";
+    planned.seed = 1000 + Math.max(0, ...p.scenes.map((x) => x.seed ?? x.n)) + 1;
+    applyDirection([planned], [{ scene: planned.n, graphics: edit.graphics ?? (edit.on_screen_text ? [{ kind: "title", text: edit.on_screen_text, emphasis: [] }] : []), beat: edit.beat, music_drop: edit.music_drop, punch_in: edit.punch_in }]);
+    for (const x of p.scenes) x.seed ??= x.n;
+    p.scenes.splice(edit.after, 0, planned);
+    p.state.splice(edit.after, 0, { audio: null, frames: null, offset: Math.round(LEAD * FPS), mouth_max: null, renders: {} });
+    renumber(p);
+  } else if (edit.action === "remove_scene") {
+    at(edit.scene);
+    if (p.scenes.length <= 1) throw new Conflict("A Reel needs at least one scene.");
+    for (const x of p.scenes) x.seed ??= x.n;
+    p.scenes.splice(edit.scene - 1, 1);
+    p.state.splice(edit.scene - 1, 1);
+    renumber(p);
   } else {
     p.cast = { claude: edit.claude, human: edit.human };
     p.state = p.state.map((st, i) => (p.scenes[i]!.dialogue ? { ...st, audio: null, frames: null, mouth_max: null, renders: {} } : st));
@@ -526,7 +564,7 @@ async function produce(deps: ProductionDeps, p: Production, quality: Quality, si
         mouth = curve;
       }
       const job = {
-        frames: st.frames, fps: FPS, ...SIZE[quality], quality, seed: s.n,
+        frames: st.frames, fps: FPS, ...SIZE[quality], quality, seed: s.seed ?? s.n,
         camera: s.camera,
         ...(s.prop ? { prop: s.prop } : {}),
         characters: {

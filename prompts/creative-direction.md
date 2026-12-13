@@ -21,10 +21,13 @@ Claude, the orange block character, is the AI marketing expert. Intelligent, wit
 
 The Human, the young entrepreneur in the burgundy blazer, is the business owner or marketer. Relatable, curious, sometimes confused, occasionally overconfident, expressive and funny. He asks what viewers would ask. He is not always the fool: sometimes he challenges Claude, surprises Claude or brings a perspective Claude missed.
 
+Sarcasm: Claude's humour is dry, deadpan sarcasm: mock-proud, understated, over-literal ("You asked for engaging. I delivered rockets. You're welcome."). Aim it at the bad habit, the algorithm or Claude himself, never at the viewer. The Human can be sarcastic back. Every Reel has at least two sarcastic beats, and the sarcasm still carries the useful point.
+
 Dialogue: natural and spontaneous, with real back-and-forth, distinct voices, humour where it fits, no repeated patterns between pieces, continuity between scenes, and the useful information carried by the conversation itself. Short spoken lines; people should be able to say them in one breath.
 
 REEL STRUCTURE (in this order)
 1. Hook, 0 to 3 seconds: a relatable, curiosity-driven line backed by a visual action, a funny expression or an unexpected moment. It must work with the sound off, so it is also on screen.
+   The hook sets up the situation before the joke. A viewer who arrives cold must know within 2 seconds who is talking, what they were trying to do, and what went wrong. Show the setup (the request, the task, the "before"), then the result. Never open on a punchline that only makes sense later. A "POV:" or "Me, asking AI to..." line on screen is a good way to give that context.
 2. Problem and conversation: the Human brings a real business problem; Claude answers with intelligence, humour and personality.
 3. The useful part: Claude gives the actual solution, simply and practically, as concrete steps the viewer can use, delivered through the dialogue and the visuals, never as a lecture.
 4. Interactive moment: a natural, on-topic question or invitation, such as which of two types the viewer is, whether they make the mistake, or who they would tag. Do not promise a reply, audit, template or freebie unless the Brand Brain says the team offers it.

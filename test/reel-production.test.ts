@@ -300,6 +300,44 @@ async function settle(deps: ProductionDeps, id: string): Promise<Production> {
   throw new Error("production did not settle");
 }
 
+test("in a close-up there is room for one graphic, so each gives way to the next; wide shots stack them", () => {
+  const two = [{ kind: "title" as const, text: "That's called taste.", emphasis: ["taste"] }, { kind: "card" as const, title: "Claude's taste", lines: ["Still rockets"], at: 1.4 }];
+  const close = layersFor(two, zoneFor("claude_close"), 0.5, 0.25, 3.5, 4.5);
+  const title = close.find((l) => l.html.includes('class="title"'))!;
+  const card = close.find((l) => l.html.includes("Still rockets"))!;
+  assert.ok(Math.abs(title.end - card.start) < 1e-9 && title.fadeOut, "the headline fades out as the card arrives");
+  const wide = layersFor(two, zoneFor("duo_medium"), 0.5, 0.25, 3.5, 4.5);
+  assert.ok(wide.every((l) => Math.abs(l.end - 4.5) < 1e-9), "in a wide shot both stay to the end");
+});
+
+test("scenes can be inserted, removed and re-directed; render seeds stay with their scenes", async () => {
+  const { client, deps, cleanup } = await setup();
+  try {
+    const p = await createProduction(deps, client, "item_reel");
+    const before = getProduction(deps, p.id)!;
+    const second = before.scenes[1]!.dialogue;
+    editProduction(deps, p.id, { action: "insert_scene", after: 0, speaker: "human", dialogue: "I asked AI for a caption.", on_screen_text: "POV: you ask AI", visual: "", characters: "",
+      graphics: [{ kind: "typing", title: "Prompt", lines: ["Write an [engaging] caption"] }], beat: "none", music_drop: false, punch_in: false });
+    let now = getProduction(deps, p.id)!;
+    assert.equal(now.scenes.length, before.scenes.length + 1);
+    assert.equal(now.scenes[0]!.dialogue, "I asked AI for a caption.");
+    assert.deepEqual(now.scenes.map((s) => s.n), now.scenes.map((_, i) => i + 1));
+    assert.equal(now.scenes[0]!.id, "scene-01");
+    assert.equal(now.scenes[2]!.dialogue, second);
+    assert.equal(now.scenes[2]!.seed, 2, "the old second scene keeps its render seed");
+    assert.ok(now.scenes[0]!.seed! > 1000, "the new scene gets a seed of its own");
+    assert.equal(now.state[0]!.audio, null, "the new line still needs recording");
+    editProduction(deps, p.id, { action: "edit_scene", scene: 1, graphics: [{ kind: "title", text: "POV", emphasis: [] }], on_screen_text: "POV" });
+    now = getProduction(deps, p.id)!;
+    assert.deepEqual(now.scenes[0]!.graphics, [{ kind: "title", text: "POV", emphasis: [] }]);
+    editProduction(deps, p.id, { action: "remove_scene", scene: 2 });
+    now = getProduction(deps, p.id)!;
+    assert.equal(now.scenes.length, before.scenes.length);
+    assert.equal(now.scenes[1]!.dialogue, second);
+    assert.throws(() => editProduction(deps, p.id, { action: "insert_scene", after: 99, speaker: "claude", dialogue: "x", on_screen_text: "", visual: "", characters: "", beat: "none", music_drop: false, punch_in: false }), /only/);
+  } finally { cleanup(); }
+});
+
 test("only an approved Reel script can be produced", async () => {
   const { client, deps, cleanup } = await setup(false);
   await assert.rejects(createProduction(deps, client, "item_reel"), /Approve the Reel script first/);
