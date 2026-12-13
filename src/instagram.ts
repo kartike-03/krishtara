@@ -285,13 +285,15 @@ async function review(ask: Ask, store: ClientStore, start: string, mayRevise: bo
   const { data } = await ask(
     "brand_guardian",
     `Brand check of ${items.length} item(s), week from ${start}`,
-    "Check every item against the Brand Brain, the rules and the creative direction, and answer its ten quality-check questions for each one. Use revise for a real problem: not clearly about AI marketing or KISHTARA, an unsupported claim or feature, the wrong voice, a broken rule, a visual direction that breaks the visual identity or needs assets that do not exist, or any quality-check answer that is no (for example a weak hook, flat or unnatural dialogue, characters just standing and talking, a lecture, no interactive moment, or an ending that falls flat). Name the failed questions and say exactly what to change. For a pass, findings can be empty.",
+    "Check every item against the Brand Brain, the rules and the creative direction, and answer its ten quality-check questions for each one. Compare the items with each other too: no two may share a hook, joke, concept or call to action. Use revise for a real problem: not clearly about AI marketing or KISHTARA, an unsupported claim or feature, the wrong voice, a broken rule, a visual direction that breaks the visual identity or needs assets that do not exist, or any quality-check answer that is no (for example a weak hook, flat or unnatural dialogue, characters just standing and talking, a lecture, no interactive moment, or an ending that falls flat). Name the failed questions and say exactly what to change. For a pass, findings can be empty.",
     { items: items.map(({ id, kind, plan, draft, feedback }) => ({ id, kind, plan, draft, person_asked_for: feedback })) },
     z.object({ reviews: z.array(z.object({ id: z.string(), verdict: z.enum(["pass", "revise"]), findings: z.string() })) }),
   );
+  const week = store.listContent(start).filter((i) => i.draft);
   for (const item of items) {
     const found = data.reviews.find((r) => r.id === item.id);
     const problems = lint(item.kind, item.draft!, item.plan.pillar, palette(store.brandBrain().brain));
+    problems.push(...repeats(item, week));
     if (!found) problems.push("The Brand Guardian did not check this item.");
     else if (found.verdict === "revise") problems.push(found.findings);
     const findings = problems.join("\n");
@@ -299,6 +301,18 @@ async function review(ask: Ask, store: ClientStore, start: string, mayRevise: bo
     // After one revision a person decides, with any open problem shown next to the item.
     else store.updateContent(item.id, "brand_guardian", "content.ready", { status: "AWAITING_APPROVAL", feedback: null, review: problems.length ? `Open problems: ${findings}` : "Passed" });
   }
+}
+
+/** No two pieces in a week share a hook or a call to action. The later date gets the note. */
+const same = (a: string, b: string) => { const n = (t: string) => t.toLowerCase().replace(/[^a-z0-9 ]/g, "").replace(/\s+/g, " ").trim(); return !!n(a) && n(a) === n(b); };
+export function repeats(item: ContentItem, week: ContentItem[]): string[] {
+  const others = week.filter((o) => o.id !== item.id && o.draft && (o.date < item.date || (o.date === item.date && o.kind < item.kind)));
+  const problems: string[] = [];
+  const hook = others.find((o) => same(o.draft!.hook, item.draft!.hook));
+  if (hook) problems.push(`The hook repeats the ${hook.date} ${hook.kind === "POST" ? "post" : "Reel"}. Write a new one.`);
+  const cta = others.find((o) => same(o.draft!.cta, item.draft!.cta));
+  if (cta) problems.push(`The call to action repeats the ${cta.date} ${cta.kind === "POST" ? "post" : "Reel"}. Use a different one.`);
+  return problems;
 }
 
 /** Facts a person still has to supply, like {{follower count}}. Plain [brackets] are templates for readers. */

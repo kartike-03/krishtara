@@ -31,8 +31,8 @@ function fakeAgents(change: (agent: string, data: any, inputs: any) => any = (_,
     calls.push({ agent, inputs });
     const data: any = {
       "Marketing Strategist": () => ({ strategy: "Be useful", ideas: (inputs.slots ?? inputs.rejected).map((s: any) => idea(s.slot)) }),
-      Copywriter: () => ({ drafts: inputs.items.map((i: any) => ({ id: i.id, draft: draftOf() })) }),
-      "Video Producer": () => ({ drafts: inputs.items.map((i: any) => ({ id: i.id, draft: draftOf({ format: "reel" }) })) }),
+      Copywriter: () => ({ drafts: inputs.items.map((i: any) => ({ id: i.id, draft: draftOf({ hook: `Hook ${i.id}`, cta: `Save ${i.id}` }) })) }),
+      "Video Producer": () => ({ drafts: inputs.items.map((i: any) => ({ id: i.id, draft: draftOf({ format: "reel", hook: `Reel hook ${i.id}`, cta: `Comment ${i.id}` }) })) }),
       "Brand Guardian": () => inputs.topics ? { checks: inputs.topics.map((t: any) => ({ slot: t.slot, belongs: true, problem: "" })) } : ({ reviews: inputs.items.map((i: any) => ({ id: i.id, verdict: "pass", findings: "" })) }),
       "Growth Intelligence Agent": () => ({ executive_summary: "Keep Reels", what_worked: [{ finding: "The Reel was saved", evidence: "5 saves" }], what_did_not_work: [], hypotheses: ["People save how-tos"], experiments: [], topics: ["Agent handoffs"], hooks: ["Stop doing X"], priorities: ["More Reels"], strategist_recommendations: [{ text: "Make two Reels a week tutorials", major: false }, { text: "Drop the Future pillar", major: true }], data_limits: ["One Reel only"] }),
     }[agent]!();
@@ -292,4 +292,16 @@ test("every writing and review step receives the creative direction and the Char
   assert.ok(seen.some((s) => s.agent === "Brand Guardian" && /ten quality-check questions/.test(s.instructions)));
   assert.ok(seen.some((s) => s.agent === "Video Producer" && /conversation between Claude and the Human/.test(s.instructions)));
   assert.ok(client.listContent().every((i) => i.status === "AWAITING_APPROVAL"));
+});
+
+test("no two pieces in a week share a hook or a call to action", async () => {
+  const { repeats } = await import("../src/instagram.ts");
+  const item = (id: string, date: string, kind: "POST" | "REEL", hook: string, cta: string) => ({ id, date, kind, draft: draftOf({ hook, cta }) }) as any;
+  const a = item("a", "2026-12-14", "POST", "Your likes are lying to you.", "Save this");
+  const b = item("b", "2026-12-15", "REEL", "your LIKES are lying to you!", "Comment PLAN");
+  const c = item("c", "2026-12-16", "POST", "New hook", "save this.");
+  const week = [a, b, c];
+  assert.deepEqual(repeats(a, week), [], "the earliest keeps its hook");
+  assert.match(repeats(b, week).join(), /hook repeats the 2026-12-14 post/);
+  assert.match(repeats(c, week).join(), /call to action repeats the 2026-12-14 post/);
 });
