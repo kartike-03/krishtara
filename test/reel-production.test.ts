@@ -12,9 +12,11 @@ import { ffmpeg, removeTempInside, run, runOk } from "../src/media-tools.ts";
 import { findChrome } from "../src/render.ts";
 import {
   cancelRender, captionHtml, createProduction, decideProduction, editProduction, getProduction, listProductions, pickProp, planScenes,
-  recoverProductions, soundCues, soundEffects, startRender, type Production, type ProductionDeps,
+  musicDrops, recoverProductions, redirectProduction, soundCues, soundEffects, startRender, cameraFx, type Production, type ProductionDeps,
 } from "../src/reel-production.ts";
 import { createApp } from "../src/server.ts";
+import { directMotion, layersFor, motion, rulesPlan, tidyPlan, zoneFor, MAX_BEATS, type SceneDirection } from "../src/motion.ts";
+import type { Llm } from "../src/llm.ts";
 import { Store } from "../src/store.ts";
 import { currentCast, saveCast, speakLine, VoiceError, type VoiceDeps } from "../src/voice-engine.ts";
 
@@ -147,7 +149,7 @@ test("the generated effects are real, short audio files made once and reused", a
   const first = await soundEffects(deps);
   for (const f of Object.values(first)) {
     const info = JSON.parse((await run("ffprobe", ["-v", "error", "-show_entries", "format=duration", "-of", "json", f])).stdout);
-    assert.ok(Number(info.format.duration) > 0.1 && Number(info.format.duration) < 0.6, f);
+    assert.ok(Number(info.format.duration) > 0.1 && Number(info.format.duration) <= 2.05, f);
   }
   const mtime = (await import("node:fs")).statSync(first.pop).mtimeMs;
   await soundEffects(deps);
@@ -173,6 +175,91 @@ test("temporary folders are only deleted when they are verifiably inside their j
   assert.ok(!existsSync(frames) && existsSync(join(base, "scenes")));
   rmSync(base, { recursive: true, force: true });
   rmSync(outside, { recursive: true, force: true });
+});
+
+const SCENES = SCRIPT.map((s, i) => ({ n: i + 1, speaker: s.speaker!, dialogue: s.voiceover, visual: s.visual, on_screen_text: s.on_screen_text }));
+
+test("rules plan: kinetic text, graphics named by the visual direction, a boom on the hook and a dun-dun at the end", () => {
+  const scenes = [
+    ...SCENES.slice(0, 3),
+    { n: 4, speaker: "human", dialogue: "Exhibit A.", visual: 'Graphic overlay: a generic post that reads "Exciting news!!!" gets stamped HATE FILE.', on_screen_text: "Exhibit A" },
+    { n: 5, speaker: "claude", dialogue: "Paste both.", visual: "Graphic overlay: four rocket emoji icons drop onto the caption card", on_screen_text: "Paste both" },
+    { n: 6, speaker: "claude", dialogue: "The list proves it.", visual: "Graphic overlay: a short 'Avoided' checklist ticks itself off: hype words, stacked exclamation marks, emoji filler.", on_screen_text: "Proof" },
+  ];
+  const plan = rulesPlan(scenes);
+  assert.equal(plan[0]!.beat, "boom");
+  assert.equal(plan.at(-1)!.beat, "dun_dun");
+  assert.ok(plan.at(-1)!.music_drop);
+  assert.deepEqual(plan[3]!.graphics.find((g) => g.kind === "post"), { kind: "post", text: "Exciting news!!!", stamp: "HATE FILE" });
+  assert.deepEqual(plan[4]!.graphics.find((g) => g.kind === "emoji_drop"), { kind: "emoji_drop", emoji: "🚀", count: 4, onto: "Paste both" });
+  const list = plan[5]!.graphics.find((g) => g.kind === "checklist") as any;
+  assert.deepEqual(list.items, ["hype words", "stacked exclamation marks", "emoji filler"]);
+  assert.equal(list.title, "Avoided");
+  assert.ok(plan.every((d) => d.graphics.length >= 1), "every scene shows something");
+});
+
+test("a motion plan is kept inside the rules: capped beats, no invented numbers", () => {
+  const many: SceneDirection[] = SCENES.map((s) => ({ scene: s.n, beat: "boom", music_drop: true, punch_in: false, graphics: [{ kind: "stat", value: "73%", label: "made up" }, { kind: "title", text: "Hi", emphasis: [] }] }));
+  const tidy = tidyPlan([...many, ...many.map((m) => ({ ...m, scene: m.scene + 4 }))], [...SCENES, ...SCENES.map((s) => ({ ...s, n: s.n + 4 }))]);
+  assert.equal(tidy.filter((d) => d.beat !== "none").length, MAX_BEATS);
+  assert.ok(tidy.every((d) => !d.graphics.some((g) => g.kind === "stat")), "a number that is not in the script is dropped");
+  assert.ok(tidy.filter((d) => d.beat === "none").every((d) => !d.music_drop));
+});
+
+test("the Motion Director plans through the Claude adapter, and falls back to rules when the model fails", async () => {
+  const { client, cleanup } = await setup();
+  client.createWeek("2026-12-21");
+  const item = { id: "item_reel", week: "2026-12-21", plan: { topic: "Likes but no clients" }, draft: { hook: "h", keywords: [] } };
+  const seen: string[] = [];
+  const llm: Llm = async (r) => {
+    seen.push(r.system);
+    const data = { scenes: SCENES.map((s) => ({ scene: s.n, graphics: [{ kind: "card", title: "", lines: [s.on_screen_text] }], beat: s.n === 2 ? "ding" : "none", music_drop: false, punch_in: s.n === 2 })) };
+    return { stop_reason: "tool_use", content: [{ type: "tool_use", id: "x", name: "submit_result", input: { status: "COMPLETED", output: "Planned", evidence: [], issues: [], recommendations: [], next_action: "", data } }], usage: { input_tokens: 1, output_tokens: 1 }, container: null } as any;
+  };
+  const made = await directMotion(llm, client, item, SCENES);
+  assert.equal(made.by, "agent");
+  assert.match(seen[0]!, /Motion Director/);
+  assert.equal(made.plan[1]!.beat, "ding");
+  assert.deepEqual(made.plan[0]!.graphics, [{ kind: "card", title: "", lines: ["Likes, no clients?"] }]);
+  const broken: Llm = async () => { throw new Error("offline"); };
+  const fallback = await directMotion(broken, client, item, SCENES);
+  assert.equal(fallback.by, "rules");
+  assert.match(fallback.note, /offline/);
+  assert.equal((await directMotion(undefined, client, item, SCENES)).by, "rules");
+  cleanup();
+});
+
+test("graphics become timed layers inside their zone; typing and checklists change state, entrances animate", () => {
+  const zone = zoneFor("duo_medium");
+  const layers = layersFor([{ kind: "typing", title: "Prompt", lines: ["Paste a caption you like", "and one you [hate]"] }, { kind: "post", text: "Exciting news!!!", stamp: "HATE FILE" }], zone, 0.5, 0.25, 4, 5);
+  assert.ok(layers.length >= 4);
+  assert.ok(layers.every((l) => l.start >= 0.25 && l.end <= 5 && l.start < l.end));
+  const typing = layers.filter((l) => l.html.includes('class="term"'));
+  assert.equal(typing.length, 2);
+  assert.equal(typing[0]!.end, typing[1]!.start, "the second line replaces the first state exactly");
+  assert.ok(layers.some((l) => l.html.includes("HATE FILE") && l.anim === "slam"));
+  assert.ok(layers.every((l) => l.html.includes("zoom:0.5")), "drawn at the output scale");
+  assert.ok(zoneFor("human_close").h < zone.h, "a slimmer band in close-ups keeps faces clear");
+  const m = motion("drop", 35, 70, 2, 0.5);
+  assert.match(m.y, /^70-/);
+  assert.equal(motion("none", 35, 70, 2, 0.5).y, "70");
+});
+
+test("beats: timed in the pause after the line, the music drops out, the scene holds longer, and the camera punches in", () => {
+  const scenes = planScenes(DRAFT);
+  scenes[0]!.beat = "boom"; scenes[0]!.punch_in = true;
+  scenes[1]!.beat = "riser";
+  scenes[2]!.beat = "dun_dun"; scenes[2]!.music_drop = true;
+  const state = [60, 90, 75, 30].map((frames, i) => ({ frames, offset: 8, audio: i < 3 ? { seconds: 1 } : null }));
+  const p = { scenes, state } as unknown as Production;
+  const cues = soundCues(p);
+  assert.deepEqual(cues.find((c) => c.kind === "boom"), { kind: "boom", at: Number((8 / 30 + 1 + 0.08).toFixed(3)) });
+  assert.deepEqual(cues.find((c) => c.kind === "riser"), { kind: "riser", at: Number((2 + 3 - 1).toFixed(3)) }, "a riser ends as the next scene starts");
+  assert.deepEqual(musicDrops(p), [[Number((5 + 8 / 30 + 1 + 0.05).toFixed(3)), Number((5 + 2.5 + 0.15).toFixed(3))]]);
+  const cam = cameraFx(scenes[0]!, state[0] as any, 540, 960)!;
+  assert.match(cam, /^zoompan=z='max\(1\+0\.08/);
+  assert.match(cam, /sin\(/, "a boom shakes the camera");
+  assert.equal(cameraFx(scenes[3]!, state[3] as any, 540, 960), null);
 });
 
 /** A stand-in for Blender: writes the requested number of frames at the requested size, as real PNGs. */
@@ -240,6 +327,10 @@ test("end to end: voices, lip-sync, scenes, captions and composition give a chec
   assert.equal(calls.length, 4, "four scenes rendered");
   assert.deepEqual(calls.map((f) => JSON.parse(readFileSync(f, "utf8")).prop ?? null), ["chair", "papers", null, null], "the props reach Blender");
   assert.ok(out.effects! >= 3, "pops and a whoosh were mixed in");
+  assert.ok(out.graphics! >= 3, "motion graphics were drawn (a headline for each scene with on-screen text)");
+  assert.equal(done.motion_by, "rules", "no model in this test, so rules planned the graphics");
+  assert.match(out.music ?? "", /KISHTARA Bright/, "KISHTARA's own music is on by default");
+  assert.ok(existsSync(join(deps.root, "productions", p.id, "preview", "scene-01-gfx-01.png")));
   // Transitions and subtitle style are applied when the Reel is put together: no scene renders again.
   editProduction(deps, p.id, { action: "edit_scene", scene: 3, transition: "dip" });
   editProduction(deps, p.id, { action: "subtitle_style", size: "large", position: "middle" });
@@ -368,7 +459,7 @@ test("the Reel Production routes: plan, render, stream with ranges, and refuse o
     assert.equal((await fetch(`${base}/production/${id}/scene/2-final.mp4`)).status, 404, "no final render yet");
     assert.equal((await fetch(`${base}/production/${id}/scene/9-preview.mp4`)).status, 404);
     assert.equal(Object.keys(state.props).length, 10, "the Scene Studio lists the ten props");
-    assert.deepEqual(state.music, [], "no music is offered without a licensed track");
+    assert.ok(state.music.length >= 3 && state.music.every((m: any) => m.artist === "KISHTARA" && /Original/.test(m.license)), "KISHTARA's own tracks are offered");
     assert.equal((await post(`productions/${id}`, { action: "music", file: "song.mp3", volume: 0.5 })).status, 409, "unlisted music is refused");
     assert.equal((await fetch(`${base}/production/${id}/production.json`)).status, 404, "the job record is not served");
     assert.equal((await fetch(`${base}/production/${id}/..%2F..%2Fk.db`)).status, 404);

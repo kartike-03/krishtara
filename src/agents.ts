@@ -95,6 +95,11 @@ export const AGENTS = {
     role: "Turn an approved post or Reel draft into a slide-by-slide visual plan: for each slide the layout, background, headline, short supporting text, items, icon and emphasis. Read the draft's educational goal first. Give every slide one core idea, cut text hard, and vary layouts so no two neighbouring slides look the same. Use only the words, facts and numbers in the draft: shorten and split, never add. The slides are rendered by code from your plan, so describe nothing else.",
     workflowOnly: true,
   },
+  motion_director: {
+    name: "Motion Director",
+    role: "Turn an approved Reel conversation into motion graphics and sound beats: for each scene, one or two graphics from a fixed library (kinetic headline, card, emoji drop, typing prompt, ticking checklist, generic social post with a stamp, comparison, unrolling list, stat) that show what the characters are talking about, plus a dramatic beat in the pause (boom, riser, ding, dun-dun) where it adds drama. Use only words and numbers from the script; keep text to a glance. The graphics are drawn by code from your plan.",
+    workflowOnly: true,
+  },
   growth_intelligence: {
     name: "Growth Intelligence Agent",
     role: "Analyse KISHTARA's real Instagram data: account insights, follower snapshots, media insights and the content behind them. Find the strongest topics, hooks and formats, content with high saves and shares, and what underperformed. Keep observed facts, calculated metrics, hypotheses and recommendations apart. Never invent or estimate a number; say when the data is too thin. You recommend; you cannot change the Brand Brain, positioning or pillars.",

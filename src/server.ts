@@ -19,7 +19,7 @@ import { Conflict, NotFound, Store } from "./store.ts";
 import { draftPreview, palette, templateGallery } from "./visual.ts";
 import type { Renderer } from "./render.ts";
 import { decideVideo, exportVideoZip, listMusic, makeWeekReels, regenerateScene, runVideo, SceneEdit, startVideo, VideoOptions, videoFile, videoReady, videoState, type VideoDeps } from "./reel-video.ts";
-import { cancelRender, createProduction, decideProduction, editProduction, getProduction, isRunning, lineAudio, listProductions, productionFile, ProductionDecision, ProductionEdit, PROP_LABELS, recoverProductions, sceneClip, startRender, type ProductionDeps } from "./reel-production.ts";
+import { cancelRender, createProduction, decideProduction, editProduction, getProduction, isRunning, lineAudio, listProductions, productionFile, ProductionDecision, ProductionEdit, PROP_LABELS, recoverProductions, redirectProduction, sceneClip, startRender, type ProductionDeps } from "./reel-production.ts";
 import { currentCast, elevenConfigured, elevenModel, elevenVoices, localVoices, saveCast, VoiceCast } from "./voice-engine.ts";
 import { characterFile, characterLibrary, CHARACTER_ROOT, ClipRequest, clipVideo, findBlender, listClips, recoverClips, startClip, type ClipDeps } from "./characters.ts";
 import { decideVisuals, editSlide, exportZip, regenerateSlide, rendererReady, runVisuals, setFile, SlideEdit, startVisuals, studioState, type StudioDeps } from "./studio.ts";
@@ -135,6 +135,7 @@ export function createApp(store: Store, llm: Llm, engine: EngineStatus = async (
   const production: ProductionDeps = {
     root: studio.root,
     voice: { castFile: `${studio.root.replace(/\/$/, "")}/productions/voices.json`, cacheDir: `${studio.root.replace(/\/$/, "")}/productions/voice-cache` },
+    llm, // the Motion Director plans graphics and beats through the same Claude adapter as every agent
     ...options.production,
   };
   const chars: ClipDeps = { root: CHARACTER_ROOT, dir: `${studio.root.replace(/\/$/, "")}/characters/clips`, ...options.characters };
@@ -282,12 +283,14 @@ export function createApp(store: Store, llm: Llm, engine: EngineStatus = async (
         const input = await body(req, z.union([
           z.object({ action: z.literal("render"), quality: z.enum(["preview", "final"]) }),
           z.object({ action: z.literal("cancel") }),
+          z.object({ action: z.literal("redirect") }),
           ProductionEdit, ProductionDecision,
         ]));
         const owned = getProduction(production, itemId!);
         if (!owned || owned.client_id !== client.id) throw new NotFound("Production not found");
         if (input.action === "render") startRender(production, client, itemId!, input.quality);
         else if (input.action === "cancel") cancelRender(production, itemId!);
+        else if (input.action === "redirect") await redirectProduction(production, client, itemId!);
         else if (input.action === "approve" || input.action === "reject") decideProduction(production, client, itemId!, input);
         else editProduction(production, itemId!, input);
         return { ok: true };

@@ -85,7 +85,9 @@ test("only music with a licence and source in music.json is offered", () => {
     assert.deepEqual(listMusic(dir).map((t) => t.file), ["calm.mp3"], "a listed track whose file is missing is not offered");
     writeFileSync(join(dir, "music.json"), JSON.stringify([{ file: "calm.mp3", title: "Calm", artist: "A" }]));
     assert.deepEqual(listMusic(dir), [], "no licence, no music");
-    assert.deepEqual(listMusic(new URL("../brand/music/", import.meta.url).pathname), [], "KISHTARA ships with no music");
+    const shipped = listMusic(new URL("../brand/music/", import.meta.url).pathname);
+    assert.deepEqual(shipped.map((t) => t.file).sort(), ["kishtara-bright.mp3", "kishtara-curious.mp3", "kishtara-drive.mp3"]);
+    assert.ok(shipped.every((t) => t.artist === "KISHTARA" && t.source === "scripts/make-music.ts"), "the only bundled music is KISHTARA's own, made by code");
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }

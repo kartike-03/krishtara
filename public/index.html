@@ -587,6 +587,7 @@ function charViewer() {
 let elevenList = null;
 const DRAW = {
   production() {
+    const gfxLabel = (g) => ({ title: `headline "${g.text}"`, card: `card "${(g.lines || [])[0] || ""}"`, emoji_drop: `${g.count}× ${g.emoji} dropping`, typing: "prompt typing itself", checklist: `checklist (${(g.items || []).length})`, post: `post "${g.text}"${g.stamp ? ` stamped ${g.stamp}` : ""}`, compare: `${g.left?.label} vs ${g.right?.label}`, list_unroll: `list "${g.title}" unrolling`, stat: `stat ${g.value}` })[g.kind] || g.kind;
     const P = state.production, chars = state.characters;
     if (!P || !chars) return [h("p", { className: "soft" }, "Loading Reel Production…")];
     const cfg = Object.fromEntries(chars.characters.map((c) => [c.id, c]));
@@ -640,6 +641,8 @@ const DRAW = {
             h("label", null, "Prop ", h("select", { id: `pp-${p.id}-${sc.n}` }, h("option", { value: "", selected: !sc.prop }, "none"),
               Object.entries(P.props || {}).map(([k, label]) => h("option", { value: k, selected: k === sc.prop, title: label }, k.replace("_", " "))))), " ",
             h("label", null, "Starts with ", h("select", { id: `pt-${p.id}-${sc.n}` }, ["cut", "dip"].map((x) => h("option", { value: x, selected: x === (sc.transition || "cut") }, x === "dip" ? "burgundy dip" : "cut")))),
+            h("br"), h("label", null, "Beat ", h("select", { id: `pb-${p.id}-${sc.n}` }, [["none", "none"], ["boom", "boom"], ["riser", "riser"], ["ding", "ding"], ["dun_dun", "dun-dun"]].map(([v, l]) => h("option", { value: v, selected: v === (sc.beat || "none") }, l)))),
+            sc.graphics?.length ? h("small", null, h("br"), "On screen: ", sc.graphics.map(gfxLabel).join(" · ")) : null,
             sc.sound_effects?.length ? h("small", { className: "soft" }, h("br"), "Sound: ", sc.sound_effects.join(", ")) : null),
           h("td", null, ["final", "preview"].map((q) => st.renders?.[q] ? h("video", { className: "scenethumb", src: `/production/${p.id}/scene/${sc.n}-${q}.mp4?v=${encodeURIComponent(st.renders[q].key)}`, controls: true, muted: true, playsInline: true, preload: "metadata", title: `Scene ${sc.n}, ${q} quality (silent)` }) : null).find(Boolean) || h("small", { className: "soft" }, "Not rendered yet")),
           h("td", null,
@@ -647,7 +650,7 @@ const DRAW = {
               const line = $(`pl-${p.id}-${sc.n}`);
               if (line && line.value.trim() !== sc.dialogue) await api(`clients/${clientId}/productions/${p.id}`, "POST", { action: "edit_line", scene: sc.n, dialogue: line.value.trim() });
               await api(`clients/${clientId}/productions/${p.id}`, "POST", { action: "edit_scene", scene: sc.n, shot: $(`ps-${p.id}-${sc.n}`).value, move: $(`pm-${p.id}-${sc.n}`).value,
-                prop: $(`pp-${p.id}-${sc.n}`).value || null, transition: $(`pt-${p.id}-${sc.n}`).value,
+                prop: $(`pp-${p.id}-${sc.n}`).value || null, transition: $(`pt-${p.id}-${sc.n}`).value, beat: $(`pb-${p.id}-${sc.n}`).value,
                 claude: { animation: $(`pa-${p.id}-${sc.n}-claude`).value, expression: $(`pe-${p.id}-${sc.n}-claude`).value },
                 human: { animation: $(`pa-${p.id}-${sc.n}-human`).value, expression: $(`pe-${p.id}-${sc.n}-human`).value } });
               toast(`Scene ${sc.n} saved. Only this scene is redone on the next render.`); await refresh(true);
@@ -662,16 +665,18 @@ const DRAW = {
           h("div", { className: "row" }, h("video", { className: "clipplayer", src: `/production/${p.id}/reel-${q}.mp4?v=${encodeURIComponent(o.made_at)}`, controls: true, playsInline: true }),
             h("div", { className: "grow" }, h("ul", { className: "checks" }, o.checks.map((c) => h("li", { className: c.ok ? "" : "bad" }, `${c.ok ? "✓" : "✗"} ${c.name}: ${c.detail}`))),
               h("p", null, h("a", { href: `/production/${p.id}/reel-${q}.mp4?download` }, "Download MP4"), ` · ${o.seconds.toFixed(1)} s · made ${when(o.made_at)}`,
-                o.music ? ` · music: ${o.music}` : "", o.effects ? ` · ${o.effects} sound effects` : ""))));
+                o.music ? ` · music: ${o.music}` : "", o.effects ? ` · ${o.effects} sound effects` : "", o.graphics ? ` · ${o.graphics} graphic layers` : ""))));
       };
       out.push(h("div", { className: "card" },
         h("h3", null, p.topic, " ", tag(p.status === "AWAITING_APPROVAL" ? "AWAITING_APPROVAL" : p.status === "APPROVED" ? "APPROVED" : p.status === "FAILED" || p.status === "CANCELLED" ? "FAILED" : p.status.endsWith("READY") ? "COMPLETED" : "PENDING"), " ", h("small", { className: "soft" }, p.status.replaceAll("_", " ").toLowerCase())),
         busy || p.progress.total ? [h("p", null, p.progress.label, busy ? ` · ${pct}%${eta}` : ""), busy ? h("div", { className: "prodbar" }, h("div", { style: `width:${pct}%` })) : null] : null,
         p.error ? h("p", { className: "error" }, p.error) : null,
+        p.motion_by ? h("p", { className: "soft" }, `On-screen graphics and beats planned by ${p.motion_by === "agent" ? "the Motion Director" : "simple rules"}${p.motion_note && p.motion_by === "rules" ? `: ${p.motion_note}` : "."}`) : null,
         h("div", { className: "row" },
           h("button", { className: "primary", disabled: busy || !P.blender || p.status === "APPROVED", onclick: post(p.id, { action: "render", quality: "preview" }, "Rendering the preview. Unchanged scenes and voices are reused.") }, "Render preview"),
           h("button", { disabled: busy || !p.outputs.preview || p.status === "APPROVED", title: p.outputs.preview ? "" : "Render and check a preview first", onclick: post(p.id, { action: "render", quality: "final" }, "Rendering the final Reel. This takes a while: about 6 to 7 seconds of rendering per video frame.") }, "Render final"),
           busy ? h("button", { onclick: post(p.id, { action: "cancel" }, "Cancelling. Finished voices and scenes are kept.") }, "Cancel render") : null,
+          h("button", { disabled: busy || p.status === "APPROVED", title: "Ask the Motion Director again for the on-screen graphics and dramatic beats", onclick: post(p.id, { action: "redirect" }, "Graphics and beats planned again. Render a preview to see them.") }, "Plan graphics again"),
           h("label", null, h("input", { type: "checkbox", checked: p.subtitles, disabled: busy, onchange: (e) => post(p.id, { action: "subtitles", on: e.target.checked })() }), " Subtitles")),
         details("scenes" + p.id, h("span", null, `Script and scenes (${p.scenes.length})`),
           h("p", { className: "soft" }, "Edit a line, the camera or a character's animation and expression, then save the scene. Only changed scenes are rendered again."),

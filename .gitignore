@@ -10,3 +10,6 @@ output/
 # Character build backups (each rebuild moves the previous files here)
 assets/characters/backups/
 __pycache__/
+
+# Uncompressed copies of the generated music (the mp3s are kept)
+brand/music/.*.wav

@@ -1,0 +1,26 @@
+[
+  {
+    "file": "kishtara-bright.mp3",
+    "title": "KISHTARA Bright",
+    "artist": "KISHTARA",
+    "license": "Original (KISHTARA's own code, no samples)",
+    "source": "scripts/make-music.ts",
+    "attribution": ""
+  },
+  {
+    "file": "kishtara-curious.mp3",
+    "title": "KISHTARA Curious",
+    "artist": "KISHTARA",
+    "license": "Original (KISHTARA's own code, no samples)",
+    "source": "scripts/make-music.ts",
+    "attribution": ""
+  },
+  {
+    "file": "kishtara-drive.mp3",
+    "title": "KISHTARA Drive",
+    "artist": "KISHTARA",
+    "license": "Original (KISHTARA's own code, no samples)",
+    "source": "scripts/make-music.ts",
+    "attribution": ""
+  }
+]
