@@ -837,11 +837,14 @@ const DRAW = {
               h("label", null, "Headline", h("input", { id: "eh" + key, value: s.spec.headline, defaultValue: s.spec.headline })),
               h("label", null, "Body", h("textarea", { id: "eb" + key, rows: 4, value: s.spec.body, defaultValue: s.spec.body })),
               h("label", null, "Items", h("textarea", { id: "ei" + key, rows: 4, value: lines(s.spec.items), defaultValue: lines(s.spec.items) })),
+              set.kind !== "reel" && h("label", null, "Character", h("select", { id: "ec" + key }, [["none", "No character"], ...(state.studio.poses || []).map((p) => [p.id, p.label])].map(([v, l]) => h("option", { value: v, selected: v === (s.spec.character || "none") }, l)))),
+              set.kind !== "reel" && h("label", null, "Speech bubble (at most 8 words, or empty)", h("input", { id: "es" + key, value: s.spec.bubble || "", defaultValue: s.spec.bubble || "" })),
               h("button", { className: "primary", onclick: attempt(async (e) => {
                 e.target.disabled = true;
                 try {
                   const items = $("ei" + key).value.split("\n").map((l) => l.trim()).filter(Boolean).map((l) => { const [a, ...b] = l.split(" | "); return b.length ? { title: a.trim(), text: b.join(" | ").trim() } : { title: "", text: a }; });
-                  await post({ action: "edit_slide", slide: s.n, eyebrow: $("ee" + key).value.trim(), headline: $("eh" + key).value, body: $("eb" + key).value.trim(), items });
+                  const extra = set.kind !== "reel" ? { character: $("ec" + key).value, bubble: $("es" + key).value.trim() } : {};
+                  await post({ action: "edit_slide", slide: s.n, eyebrow: $("ee" + key).value.trim(), headline: $("eh" + key).value, body: $("eb" + key).value.trim(), items, ...extra });
                 } finally { e.target.disabled = false; }
               }) }, "Save and re-render")),
           ],

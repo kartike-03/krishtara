@@ -10,6 +10,7 @@ import { runSpecialist } from "./specialist.ts";
 import { Conflict, type ClientStore, type ContentItem } from "./store.ts";
 import { checkSlide, INSPECT, type Measure, type Problem } from "./visual-qa.ts";
 import { palette, type Palette } from "./visual.ts";
+import { renderedPoses } from "./poses.ts";
 import { zip } from "./zip.ts";
 
 /**
@@ -88,7 +89,9 @@ const VISUAL_RULES = `Visual rules:
 - One core idea per slide. Headline at most 12 words. Body at most 35 words. At most 5 items, each under 14 words. Under 55 words per slide in total; for 1080 × 1080, under 42.
 - Vary the layouts: never the same layout on three slides in a row, and do not use explanation for everything.
 - Backgrounds: cover and cta burgundy; most inner slides ivory; charcoal at most once, for a slide that needs extra weight.
-- Icons support the idea; use none rather than a vague one. No photos, robots or decorative images exist in this system.
+- Icons support the idea; use none rather than a vague one. There are no photos or stock images.
+- Characters: KISHTARA's two permanent 3D characters appear on the slides as cut-outs, so posts look like the Reels. Pick a pose per slide by id (the poses list in the inputs): Claude, the orange block AI expert (witty, a little sarcastic), or the Human, the young entrepreneur in the burgundy blazer (relatable, sometimes confused). Use a character on the cover and the closing slide and on most inner slides, matching the pose's mood to the slide (confused or frustrated for the problem, pointing or explaining for the solution, thinking for a question, excited or laughing for the payoff, the duo on the closing slide). Never the same pose twice in a row; alternate the two characters. Use none on a dense slide (4 or more items) if it would crowd the text.
+- bubble: a short speech bubble from that character, at most 8 words, in their voice: Claude dry and a little sarcastic, the Human relatable. It reacts to or sums up the slide using its words, or is a plain reaction ("Wait, what?", "Been there."). No new facts, numbers, names or promises. Leave it empty on most dense slides.
 - highlight: 0 to 3 words copied exactly from that slide's own text.
 - A prompt the reader should copy goes in the body, in double quotes, as its own paragraph.
 - The slide count, logo, colours, fonts and margins are added by code. Do not write them into the text.`;
@@ -106,6 +109,7 @@ function plannerInput(item: ContentItem, format: FormatId, extra: object) {
     hook: d.hook,
     cta: d.cta,
     draft_slides: d.script.map((s, i) => ({ number: i + 1, on_screen_text: s.on_screen_text, visual_direction: s.visual, ...(d.format === "reel" ? { seconds: s.seconds } : {}) })),
+    ...(format === "story" ? {} : { poses: [...renderedPoses().values()].map((p) => ({ id: p.id, character: p.who, mood: p.mood })) }),
     creative_brief: d.creative_brief,
     ...extra,
   };
@@ -263,6 +267,13 @@ async function produce(renderer: Renderer, root: string, set: VisualSet, item: C
     if (has("contrast") || has("colour")) {
       if (spec.background !== "ivory") { spec = { ...spec, background: "ivory" }; corrections.push("Switched to the ivory background for readable contrast and brand colours."); continue; }
     }
+    // A character that crowds the text gives way before the text is made smaller.
+    if ((has("overflow") || has("clipping")) && spec.character && spec.character !== "none" && scaleAt >= 1) {
+      spec = { ...spec, character: "none", bubble: "" };
+      scaleAt = 0; // the text gets its full size back now that it has the room
+      corrections.push("Removed the character so the text fits.");
+      continue;
+    }
     if ((has("overflow") || has("clipping")) && scaleAt < SCALES.length - 1 && !densityProblems(spec, set.format).length) {
       scaleAt++;
       corrections.push(`Reduced the text size to ${Math.round(SCALES[scaleAt]! * 100)}% so it fits.`);
@@ -332,6 +343,8 @@ export const SlideEdit = z.object({
   headline: z.string().trim().min(1, "A slide needs a headline").max(300),
   body: z.string().max(1_500),
   items: z.array(z.object({ title: z.string().max(200), text: z.string().max(400) })).max(8),
+  bubble: z.string().max(120).optional(),
+  character: SlideSpec.shape.character,
 });
 /** A person's own text for one slide. Rendered and checked like any other, with no model call. */
 export function editSlide(deps: StudioDeps, store: ClientStore, setId: string, n: number, edit: z.infer<typeof SlideEdit>): Promise<void> {
@@ -341,7 +354,7 @@ export function editSlide(deps: StudioDeps, store: ClientStore, setId: string, n
     editable(set, n);
     const item = store.contentItem(set.item_id);
     const old = set.slides[n - 1]!;
-    const spec: SlideSpec = { ...old.spec, ...edit, highlight: old.spec.highlight.filter((h) => [edit.headline, edit.body, ...edit.items.map((i) => i.title + " " + i.text)].join(" ").includes(h)) };
+    const spec: SlideSpec = { ...old.spec, ...Object.fromEntries(Object.entries(edit).filter(([, v]) => v !== undefined)), highlight: old.spec.highlight.filter((h) => [edit.headline, edit.body, ...edit.items.map((i) => i.title + " " + i.text)].join(" ").includes(h)) };
     const renderer = await (deps.open ?? openRenderer)();
     try {
       const fresh = await produce(renderer, deps.root, set, item, palette(store.brandBrain().brain)!, spec, n - 1, set.slides.length, { revision: old.revision + 1, edited: true, extraSource: JSON.stringify(edit) });

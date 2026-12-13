@@ -274,6 +274,16 @@ npm run characters:textures           # only if the K emblem artwork changes
 
 `KISHTARA_BLENDER_E2E=1 npm test` also renders a real clip through Blender.
 
+## Carousel posts with the characters
+
+Posts use the same two characters as the Reels, so the page looks like one show.
+
+- **Pose library:** `npm run characters:poses` renders 17 transparent cut-outs of Claude and the Human from the permanent 3D models (happy, excited, thinking, confused, pointing, explaining, laughing, the duo, and more) into `assets/characters/poses/` with `poses.json`. It takes about a minute, backs up the old poses first, and never changes the models.
+- **On the slides:** the Visual Planner picks a pose and a short speech bubble for each slide (only words from the draft or a plain reaction), alternating the two characters and their side of the slide. The character stands on a soft brand-colour halo; Claude keeps his K plinth in duo shots.
+- **Drawn visuals:** a slide can show the idea instead of listing it: a **chat** between the Human and Claude with their faces, a **phone** showing a post with its caption, or a **ladder** whose rungs are the steps. Items are rounded cards with numbered chips; icons sit in brand-colour circles.
+- **Checks:** everything stays in the four brand colours and passes the same QA. If a character crowds the text, it is removed before any text is made smaller. Quick layout (no Claude call) picks poses by layout but never writes bubble text.
+- **Editing:** *Edit the text* on a slide can also change its character or speech bubble, with no Claude call.
+
 ## Reel Production (Claude and Human, free and local)
 
 An approved Reel script becomes an animated Reel with both 3D characters. Everything runs on this computer: Blender for the scenes, FFmpeg for sound and assembly, Chrome for subtitles. Nothing is ever posted; you download the MP4 and publish it yourself.

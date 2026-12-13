@@ -22,6 +22,7 @@ import { decideVideo, exportVideoZip, listMusic, makeWeekReels, regenerateScene,
 import { cancelRender, createProduction, decideProduction, editProduction, getProduction, isRunning, lineAudio, listProductions, productionFile, ProductionDecision, ProductionEdit, PROP_LABELS, recoverProductions, redirectProduction, sceneClip, startRender, type ProductionDeps } from "./reel-production.ts";
 import { currentCast, elevenConfigured, elevenModel, elevenVoices, localVoices, saveCast, VoiceCast } from "./voice-engine.ts";
 import { characterFile, characterLibrary, CHARACTER_ROOT, ClipRequest, clipVideo, findBlender, listClips, recoverClips, startClip, type ClipDeps } from "./characters.ts";
+import { renderedPoses } from "./poses.ts";
 import { decideVisuals, editSlide, exportZip, regenerateSlide, rendererReady, runVisuals, setFile, SlideEdit, startVisuals, studioState, type StudioDeps } from "./studio.ts";
 
 /** The only files served from brand/. */
@@ -209,7 +210,7 @@ export function createApp(store: Store, llm: Llm, engine: EngineStatus = async (
           approvals: client.listApprovals(),
           audit: client.auditLog(),
           instagram: instagramState(client),
-          studio: { sets: studioState(client), renderer: rendererReady(), videos: videoState(client) },
+          studio: { sets: studioState(client), renderer: rendererReady(), videos: videoState(client), poses: [...renderedPoses().values()].map((p) => ({ id: p.id, label: p.label })) },
           connection: connectionView(ig, client),
         };
       case "PUT clients/:id/brain":
