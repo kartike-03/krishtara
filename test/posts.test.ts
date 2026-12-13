@@ -54,6 +54,8 @@ test("drawn visuals: a chat with both faces, a phone showing the caption, and a 
   const ladder = slideHtml(base({ visual: "ladder", highlight: ["Saved workflow"], items: ["Prompt", "Saved workflow", "Agent", "Team"].map((title) => ({ title, text: "" })) }), ctx());
   assert.equal((ladder.match(/class="rung/g) ?? []).length, 4);
   assert.match(ladder, /class="rung on"><span class="n">2<\/span>/);
+  const numbered = slideHtml(base({ visual: "ladder", items: [{ title: "1. Prompt", text: "" }, { title: "2. Saved workflow", text: "" }] }), ctx());
+  assert.match(numbered, /<span class="n">1<\/span><div data-qa="text" data-role="body"><b>Prompt<\/b>/, "a number in the label is not shown twice");
 });
 
 test("density rules cover the new parts: bubbles stay short, chats and ladders need items, a phone needs a caption", () => {

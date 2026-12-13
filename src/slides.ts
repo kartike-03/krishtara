@@ -199,6 +199,8 @@ svg{fill:none;stroke:var(--mark);stroke-width:1.5;stroke-linecap:round;stroke-li
 .rung .n{width:calc(56px*var(--s));height:calc(56px*var(--s));border-radius:50%;background:var(--panel);color:var(--onpanel);font:600 calc(28px*var(--s))/1 Inter,sans-serif;display:flex;align-items:center;justify-content:center}
 .rung.on{background:var(--panel);color:var(--onpanel)}.rung.on .n{background:var(--onpanel);color:var(--panel)}
 .rung.on em{color:var(--onpanel)}
+.has-cast .ladder{min-width:0;max-width:60%}
+.cover .ladder,.cta .ladder{margin-top:calc(8px*var(--s))}
 .top .count svg{width:30px;height:30px;vertical-align:-8px;margin-left:10px}
 .cover h1{font-size:calc(104px*var(--s));line-height:1.04}
 .cover .body{font-size:calc(40px*var(--s))}
@@ -248,6 +250,8 @@ function paragraphs(text: string, keywords: string[], role = "body") {
   }).join("");
 }
 
+const unnumber = (t: string) => t.replace(/^\s*(?:step\s+|rung\s+)?\d{1,2}\s*[.):–-]\s*/i, "");
+
 function visualHtml(s: SlideSpec, kw: string[]): string | null {
   const v = visualOf(s);
   if (v === "chat") {
@@ -267,7 +271,8 @@ function visualHtml(s: SlideSpec, kw: string[]): string | null {
   }
   if (v === "ladder") {
     const on = s.items.findIndex((i) => kw.some((k) => `${i.title} ${i.text}`.toLowerCase().includes(k.toLowerCase())));
-    return `<div class="ladder">${s.items.map((i, n) => `<div class="rung${n === on ? " on" : ""}"><span class="n">${n + 1}</span><div data-qa="text" data-role="body">${[i.title && `<b>${rich(i.title, kw)}</b>`, i.text && rich(i.text, kw)].filter(Boolean).join(" ")}</div></div>`).join("")}</div>`;
+    // The rung's chip already shows its number, so a "4." written into the label is dropped.
+    return `<div class="ladder">${s.items.map((raw, n) => ({ title: unnumber(raw.title), text: unnumber(raw.text) })).map((i, n) => `<div class="rung${n === on ? " on" : ""}"><span class="n">${n + 1}</span><div data-qa="text" data-role="body">${[i.title && `<b>${rich(i.title, kw)}</b>`, i.text && rich(i.text, kw)].filter(Boolean).join(" ")}</div></div>`).join("")}</div>`;
   }
   return null;
 }
@@ -278,7 +283,7 @@ function itemsHtml(s: SlideSpec, kw: string[], format: FormatId) {
   const line = (i: SlideSpec["items"][number]) => [i.title && `<b>${rich(i.title, kw)}</b>`, i.text && rich(i.text, kw)].filter(Boolean).join(i.title && i.text ? (s.layout === "framework" ? "<br>" : " ") : "");
   switch (s.layout) {
     case "steps":
-      return `<div class="items">${s.items.map((i, n) => `<div class="item"><span class="n">${n + 1}</span><div data-qa="text" data-role="body">${line(i)}</div></div>`).join("")}</div>`;
+      return `<div class="items">${s.items.map((i, n) => `<div class="item"><span class="n">${n + 1}</span><div data-qa="text" data-role="body">${line({ title: unnumber(i.title), text: i.title ? i.text : unnumber(i.text) })}</div></div>`).join("")}</div>`;
     case "checklist":
     case "cta":
       return s.items.length ? `<div class="items checklist">${s.items.map((i) => `<div class="item"><span class="box">${icon("check", "")}</span><div data-qa="text" data-role="body">${line(i)}</div></div>`).join("")}</div>` : "";
