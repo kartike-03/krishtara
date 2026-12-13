@@ -75,7 +75,12 @@ async function eleven(deps: VoiceDeps, path: string, init: RequestInit = {}): Pr
     const body = clean(await res.text().catch(() => ""), env);
     let detail = body.slice(0, 300);
     try { const j = JSON.parse(body); detail = j.detail?.message ?? j.detail?.status ?? j.message ?? detail; } catch {}
-    if (res.status === 401) throw new VoiceError(/quota/i.test(body) ? "ElevenLabs credits are used up for this month." : "ElevenLabs refused the API key. Check ELEVENLABS_API_KEY in .env.");
+    if (res.status === 401) {
+      if (/quota/i.test(body)) throw new VoiceError("ElevenLabs credits are used up for this month.");
+      const missing = body.match(/missing the permission ([a-z_]+)/i)?.[1];
+      if (missing) throw new VoiceError(`The ElevenLabs API key is valid but lacks the "${missing}" permission. In ElevenLabs, edit the key's permissions (or create a new key) and allow Text to Speech and Voices read access, then update .env and restart KISHTARA.`);
+      throw new VoiceError("ElevenLabs refused the API key. Check ELEVENLABS_API_KEY in .env.");
+    }
     if (res.status === 429 || res.status >= 500) {
       last = res.status === 429 ? "ElevenLabs is rate-limiting requests." : `ElevenLabs had a server error (${res.status}).`;
       const wait = Number(res.headers.get("retry-after")) * 1000 || 2000 * 2 ** attempt;

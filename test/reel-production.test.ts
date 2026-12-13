@@ -110,6 +110,9 @@ test("ElevenLabs: lines are generated once with timings, retried on rate limits,
   await saveCast(deps, { claude: voice, human: { provider: "elevenlabs", id: "voiceB", label: "Warm" } });
   assert.ok(!readFileSync(deps.castFile, "utf8").includes(KEY));
   await assert.rejects(saveCast(deps, { claude: { provider: "elevenlabs", id: "invented", label: "x" }, human: voice }), /not available/);
+  // A key without the needed permission says which one is missing.
+  const limited: VoiceDeps = { ...deps, fetch: async () => Response.json({ detail: { status: "missing_permissions", message: "The API key you used is missing the permission voices_read to execute this operation." } }, { status: 401 }) };
+  await assert.rejects(saveCast(limited, { claude: voice, human: voice }), /lacks the "voices_read" permission/);
   // A refused key gives a clear message without echoing the key.
   const refused: VoiceDeps = { ...deps, cacheDir: join(dir, "c2"), fetch: async () => new Response(JSON.stringify({ detail: { message: `bad key ${KEY}` } }), { status: 401 }) };
   await assert.rejects(speakLine(refused, "Hello", voice), (e: Error) => e instanceof VoiceError && /refused the API key/.test(e.message) && !e.message.includes(KEY));
