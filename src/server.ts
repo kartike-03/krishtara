@@ -19,6 +19,8 @@ import { Conflict, NotFound, Store } from "./store.ts";
 import { draftPreview, palette, templateGallery } from "./visual.ts";
 import type { Renderer } from "./render.ts";
 import { decideVideo, exportVideoZip, makeWeekReels, regenerateScene, runVideo, SceneEdit, startVideo, VideoOptions, videoFile, videoReady, videoState, type VideoDeps } from "./reel-video.ts";
+import { cancelRender, createProduction, decideProduction, editProduction, getProduction, isRunning, lineAudio, listProductions, productionFile, ProductionDecision, ProductionEdit, recoverProductions, startRender, type ProductionDeps } from "./reel-production.ts";
+import { currentCast, elevenConfigured, elevenModel, elevenVoices, localVoices, saveCast, VoiceCast } from "./voice-engine.ts";
 import { characterFile, characterLibrary, CHARACTER_ROOT, ClipRequest, clipVideo, findBlender, listClips, recoverClips, startClip, type ClipDeps } from "./characters.ts";
 import { decideVisuals, editSlide, exportZip, regenerateSlide, rendererReady, runVisuals, setFile, SlideEdit, startVisuals, studioState, type StudioDeps } from "./studio.ts";
 
@@ -113,6 +115,8 @@ export interface AppOptions {
   autoReels?: boolean;
   /** Replaces parts of the Character Studio (asset folder, Blender), for tests. */
   characters?: Partial<ClipDeps>;
+  /** Replaces parts of the Reel Production Engine (voices, Blender, renderer), for tests. */
+  production?: Partial<ProductionDeps>;
 }
 
 /** three.js modules the character viewer may load, served from node_modules (no CDN). */
@@ -128,6 +132,11 @@ export function createApp(store: Store, llm: Llm, engine: EngineStatus = async (
   const ig: IgDeps = options.instagram ?? { config: null, key: null, dir: fileURLToPath(new URL("../data/instagram/", import.meta.url)) };
   const studio: StudioDeps = { llm, root: options.outputDir ?? fileURLToPath(new URL("../output/", import.meta.url)), ...(options.openRenderer ? { open: options.openRenderer } : {}) };
   const video: VideoDeps = { ...studio, ...options.video };
+  const production: ProductionDeps = {
+    root: studio.root,
+    voice: { castFile: `${studio.root.replace(/\/$/, "")}/productions/voices.json`, cacheDir: `${studio.root.replace(/\/$/, "")}/productions/voice-cache` },
+    ...options.production,
+  };
   const chars: ClipDeps = { root: CHARACTER_ROOT, dir: `${studio.root.replace(/\/$/, "")}/characters/clips`, ...options.characters };
 
   /** /output/:client/:set/:file serves one generated slide, its preview, metadata or the ZIP. */
@@ -243,6 +252,42 @@ export function createApp(store: Store, llm: Llm, engine: EngineStatus = async (
         const input = await body(req, VideoAction);
         if (input.action === "approve" || input.action === "reject") decideVideo(video.root, client, itemId!, input.action, input.action === "reject" ? input.note : "");
         else void regenerateScene(video, client, itemId!, input.scene, input.voiceover ? { voiceover: input.voiceover } : {});
+        return { ok: true };
+      }
+      case "GET clients/:id/productions":
+        return {
+          productions: listProductions(production, client.id).map((p) => ({ ...p, running: isRunning(p.id) })),
+          cast: await currentCast(production.voice),
+          elevenlabs: { configured: elevenConfigured(production.voice.env), model: elevenModel(production.voice.env) },
+          blender: !!(production.blender ?? findBlender)(),
+          approved_reels: client.listContent().filter((i) => i.kind === "REEL" && i.draft && ["APPROVED", "PUBLISHED"].includes(i.status)).map((i) => ({ id: i.id, date: i.date, topic: i.plan.topic })),
+        };
+      case "GET clients/:id/voices": {
+        const provider = new URL(req.url ?? "/", "http://localhost").searchParams.get("provider");
+        if (provider === "elevenlabs") {
+          if (!elevenConfigured(production.voice.env)) throw new Conflict("ElevenLabs is not set up: add ELEVENLABS_API_KEY to .env and restart KISHTARA.");
+          return { voices: await elevenVoices(production.voice) };
+        }
+        return { voices: await localVoices() };
+      }
+      case "POST clients/:id/voices":
+        return { cast: await saveCast(production.voice, await body(req, VoiceCast)) };
+      case "POST clients/:id/productions": {
+        const { item_id } = await body(req, z.object({ item_id: z.string().min(1).max(64) }));
+        return { id: (await createProduction(production, client, item_id)).id };
+      }
+      case "POST clients/:id/productions/:item": {
+        const input = await body(req, z.union([
+          z.object({ action: z.literal("render"), quality: z.enum(["preview", "final"]) }),
+          z.object({ action: z.literal("cancel") }),
+          ProductionEdit, ProductionDecision,
+        ]));
+        const owned = getProduction(production, itemId!);
+        if (!owned || owned.client_id !== client.id) throw new NotFound("Production not found");
+        if (input.action === "render") startRender(production, client, itemId!, input.quality);
+        else if (input.action === "cancel") cancelRender(production, itemId!);
+        else if (input.action === "approve" || input.action === "reject") decideProduction(production, client, itemId!, input);
+        else editProduction(production, itemId!, input);
         return { ok: true };
       }
       case "POST clients/:id/week-videos": {
@@ -438,6 +483,29 @@ export function createApp(store: Store, llm: Llm, engine: EngineStatus = async (
         res.writeHead(200, { ...head, "content-length": size });
         return createReadStream(file).pipe(res);
       }
+      if (req.method === "GET" && path.startsWith("/production/")) {
+        // /production/<id>/reel-preview.mp4, /production/<id>/preview/scene-01-caption-1.png, /production/<id>/line/3.wav
+        const [, , id, ...rest] = path.split("/");
+        const name = decodeURIComponent(rest.join("/"));
+        const line = name.match(/^line\/(\d+)\.wav$/);
+        const file = line ? lineAudio(production, id!, Number(line[1])) : productionFile(production, id!, name);
+        if (!file) throw new NotFound("Not found");
+        const type = file.endsWith(".mp4") ? "video/mp4" : file.endsWith(".wav") ? "audio/wav" : "image/png";
+        const size = statSync(file).size;
+        const download = new URL(req.url ?? "/", "http://localhost").searchParams.has("download");
+        const head = { "content-type": type, "accept-ranges": "bytes", "cache-control": "no-cache", "x-content-type-options": "nosniff",
+          ...(download ? { "content-disposition": `attachment; filename="kishtara-${id}-${name.split("/").pop()}"` } : {}) };
+        const range = req.headers.range?.match(/^bytes=(\d*)-(\d*)$/);
+        if (range && (range[1] || range[2])) {
+          const startAt = range[1] ? Number(range[1]) : Math.max(0, size - Number(range[2]));
+          const end = range[1] && range[2] ? Math.min(size - 1, Number(range[2])) : size - 1;
+          if (startAt >= size || startAt > end) { res.writeHead(416, { "content-range": `bytes */${size}` }); return res.end(); }
+          res.writeHead(206, { ...head, "content-range": `bytes ${startAt}-${end}/${size}`, "content-length": end - startAt + 1 });
+          return createReadStream(file, { start: startAt, end }).pipe(res);
+        }
+        res.writeHead(200, { ...head, "content-length": size });
+        return createReadStream(file).pipe(res);
+      }
       if (req.method === "GET" && path === "/auth/instagram/callback") return callback(req, res);
       if (req.method === "GET" && path.startsWith("/ig-media/")) {
         const [, , clientId = "", name = ""] = path.split("/");
@@ -492,6 +560,7 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
   handler.listen(port, "127.0.0.1", () => {
     store.recoverInterrupted(); // after the port is ours, so a second copy cannot disturb a running one
     recoverClips({ dir: fileURLToPath(new URL("../output/characters/clips/", import.meta.url)) });
+    recoverProductions({ root: fileURLToPath(new URL("../output/", import.meta.url)), voice: { castFile: "", cacheDir: "" } });
     console.log(`KISHTARA Marketing OS: http://localhost:${port}`);
     void engine().then((e) => console.log(`Model: ${e.label}`));
     startScheduler(instagram, store);

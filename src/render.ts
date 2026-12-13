@@ -32,7 +32,8 @@ export interface Rendered<M> {
   measure: M;
 }
 export interface Renderer {
-  render<M>(html: string, size: { width: number; height: number }, inspect: string): Promise<Rendered<M>>;
+  /** transparent: a page with no background becomes a PNG with alpha (used for Reel caption overlays). */
+  render<M>(html: string, size: { width: number; height: number }, inspect: string, opts?: { transparent?: boolean }): Promise<Rendered<M>>;
   close(): void;
 }
 
@@ -99,8 +100,9 @@ export async function openRenderer(chrome = findChrome()): Promise<Renderer> {
   const { frameTree } = await page("Page.getFrameTree");
 
   return {
-    async render<M>(html: string, { width, height }: { width: number; height: number }, inspect: string) {
+    async render<M>(html: string, { width, height }: { width: number; height: number }, inspect: string, opts: { transparent?: boolean } = {}) {
       await page("Emulation.setDeviceMetricsOverride", { width, height, deviceScaleFactor: 1, mobile: false });
+      await page("Emulation.setDefaultBackgroundColorOverride", opts.transparent ? { color: { r: 0, g: 0, b: 0, a: 0 } } : {});
       await page("Page.setDocumentContent", { frameId: frameTree.frame.id, html });
       const evaluated = await page("Runtime.evaluate", {
         expression: `(async () => { await Promise.all([...document.fonts].map((f) => f.load().catch(() => {}))); await document.fonts.ready; await Promise.all([...document.images].map((i) => i.decode().catch(() => {}))); return (${inspect})(); })()`,

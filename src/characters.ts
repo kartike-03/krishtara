@@ -205,9 +205,10 @@ export function startClip(deps: ClipDeps, request: ClipRequest): Clip {
   return clip;
 }
 
-function defaultRunBlender(bin: string, args: string[], onLine: (line: string) => void): Promise<void> {
+/** Runs Blender headless, streaming its output lines. An abort signal stops it (render cancellation). */
+export function runBlenderProcess(bin: string, args: string[], onLine: (line: string) => void, signal?: AbortSignal): Promise<void> {
   return new Promise((resolvePromise, reject) => {
-    const child = spawn(bin, args, { stdio: ["ignore", "pipe", "pipe"] });
+    const child = spawn(bin, args, { stdio: ["ignore", "pipe", "pipe"], signal });
     let tail = "", buffer = "";
     const feed = (chunk: Buffer) => {
       buffer += chunk.toString();
@@ -237,7 +238,7 @@ async function renderClip(deps: ClipDeps, clip: Clip): Promise<void> {
     writeFileSync(join(dir, "job.json"), JSON.stringify(job, null, 2));
     update({ status: "RENDERING", width: q.width, height: q.height });
     let last = 0;
-    await (deps.runBlender ?? defaultRunBlender)(bin, ["-b", duo, "--python", join(root, "scripts", "render_clip.py"), "--", join(dir, "job.json")], (line) => {
+    await (deps.runBlender ?? runBlenderProcess)(bin, ["-b", duo, "--python", join(root, "scripts", "render_clip.py"), "--", join(dir, "job.json")], (line) => {
       const m = line.match(/^PROGRESS (\d+)\/(\d+)/);
       if (m && Date.now() - last > 1000) { last = Date.now(); update({ progress: { done: Number(m[1]), total: Number(m[2]) } }); }
     });

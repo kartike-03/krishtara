@@ -96,7 +96,7 @@ const icon = (name: SlideSpec["icon"], cls = "icon") =>
 const brandFile = (path: string) => readFileSync(new URL(`../brand/${path}`, import.meta.url));
 let assets: { fonts: string; logo: string } | undefined;
 /** Fonts and the logo are embedded, so a slide renders with no network and no server. */
-function brandAssets() {
+export function brandAssets() {
   if (assets) return assets;
   const face = (family: string, file: string, weight: number, style = "normal") =>
     `@font-face{font-family:"${family}";src:url(data:font/woff2;base64,${brandFile(`fonts/${file}`).toString("base64")}) format("woff2");font-weight:${weight};font-style:${style};font-display:block}`;

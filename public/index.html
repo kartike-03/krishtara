@@ -104,6 +104,11 @@ a.button { display: inline-block; border: 1px solid var(--line); background: var
 .exprs img { width: 100%; border-radius: 5px; display: block; }
 .chips { display: flex; flex-wrap: wrap; gap: 4px; margin: 4px 0; }
 .chip { font-size: 12px; border: 1px solid var(--line); border-radius: 999px; padding: 2px 8px; }
+.prodbar { height: 8px; border-radius: 4px; background: var(--line); overflow: hidden; margin: 6px 0; }
+.prodbar > div { height: 100%; background: var(--accent); }
+.scenes td, .scenes th { vertical-align: top; font-size: 13px; }
+.scenes select, .scenes input { font-size: 12px; max-width: 150px; }
+.checks li.bad { color: var(--bad); }
 .clipplayer { width: 220px; aspect-ratio: 9 / 16; background: #000; border-radius: 6px; display: block; }
 </style>
 </head>
@@ -238,7 +243,7 @@ function videoSection(item, set) {
   return out;
 }
 
-const VIEWS = { instagram: "Instagram", studio: "Visual Studio", characters: "Character Studio", growth: "Growth Intelligence", cmo: "CMO", tasks: "Tasks", approvals: "Approvals", campaigns: "Campaigns", brain: "Brand Brain", activity: "Activity" };
+const VIEWS = { instagram: "Instagram", studio: "Visual Studio", characters: "Character Studio", production: "Reel Production", growth: "Growth Intelligence", cmo: "CMO", tasks: "Tasks", approvals: "Approvals", campaigns: "Campaigns", brain: "Brand Brain", activity: "Activity" };
 let meta, state, clientId, view = "instagram", projectId = null, lastDrawn = "";
 const studio = { item: null, set: null, slide: 0, video: null };
 const opened = new Set(), notes = {};
@@ -253,6 +258,7 @@ function details(id, summary, ...kids) {
 function drawNav() {
   if (view === "growth" && state && !state.growth) refresh(true).catch((e) => toast(e.message));
   if (view === "characters" && state && !state.characters) refresh(true).catch((e) => toast(e.message));
+  if (view === "production" && state && !state.production) refresh(true).catch((e) => toast(e.message));
   const waiting = state && state.approvals.filter((a) => a.status === "PENDING").length + state.instagram.items.filter((i) => i.status === "AWAITING_APPROVAL").length + state.studio.sets.filter((s) => s.status === "READY" && !s.orphaned).length + state.studio.videos.filter((v) => v.status === "READY" && !v.orphaned).length;
   $("nav").replaceChildren(...Object.entries(VIEWS).map(([id, name]) =>
     h("button", { onclick: () => { view = id; draw(true); }, "aria-current": view === id ? "page" : "false" }, name, id === "approvals" && waiting ? h("span", { className: "tag PENDING" }, waiting) : null)));
@@ -577,7 +583,100 @@ function charViewer() {
     h("p", { className: "soft" }, "KISHTARA's two permanent Reel characters. Both are real rigged 3D models built in Blender from one definition file, so they look the same in every Reel. Drag to rotate, scroll to zoom, and try each expression and animation."),
     h("iframe", { src: "/characters/viewer?c=claude", title: "3D preview of the KISHTARA characters", loading: "lazy" }));
 }
+let elevenList = null;
 const DRAW = {
+  production() {
+    const P = state.production, chars = state.characters;
+    if (!P || !chars) return [h("p", { className: "soft" }, "Loading Reel Production…")];
+    const cfg = Object.fromEntries(chars.characters.map((c) => [c.id, c]));
+    const post = (id, body, msg) => attempt(async () => { await api(`clients/${clientId}/productions/${id}`, "POST", body); if (msg) toast(msg); await refresh(true); });
+    const out = [h("h1", null, "Reel Production"),
+      h("p", { className: "soft" }, "Turns an approved Claude and Human script into an animated Reel: voices, lip-synced 3D characters rendered in Blender, captions and a checked MP4. Everything runs on this computer. Nothing is posted: you download the approved Reel and publish it by hand."),
+      !P.blender && h("p", { className: "error" }, "Blender was not found, so Reels cannot be rendered. Install Blender (free) or set KISHTARA_BLENDER.")];
+    // Voice Studio: the permanent cast.
+    const voiceOptions = (who, list) => list.map((v) => h("option", { value: JSON.stringify(v), selected: P.cast[who].provider === v.provider && P.cast[who].id === v.id }, `${v.provider === "elevenlabs" ? "ElevenLabs: " : ""}${v.label}`));
+    const loadVoices = async () => {
+      const local = (await api(`clients/${clientId}/voices`)).voices;
+      const eleven = P.elevenlabs.configured ? (await api(`clients/${clientId}/voices?provider=elevenlabs`)).voices : [];
+      elevenList = [...eleven, ...local];
+      draw(true);
+    };
+    out.push(h("h2", null, "Voice Studio"), h("div", { className: "card" },
+      h("p", null, h("strong", null, "Claude: "), P.cast.claude.label, " · ", h("strong", null, "Human: "), P.cast.human.label),
+      h("p", { className: "soft" }, P.elevenlabs.configured ? `ElevenLabs is set up (model ${P.elevenlabs.model}). Generating ElevenLabs lines uses your ElevenLabs credits; each line is generated once and reused.` : "Using the free voices built into this computer. To use ElevenLabs voices, add ELEVENLABS_API_KEY to .env and restart KISHTARA; the key stays on this computer and is never shown here."),
+      elevenList ? h("div", { className: "row" },
+        h("label", null, "Claude voice", h("select", { id: "castclaude" }, voiceOptions("claude", elevenList))),
+        h("label", null, "Human voice", h("select", { id: "casthuman" }, voiceOptions("human", elevenList))),
+        h("button", { onclick: attempt(async () => { await api(`clients/${clientId}/voices`, "POST", { claude: JSON.parse($("castclaude").value), human: JSON.parse($("casthuman").value) }); toast("Voices saved. New productions use them; existing ones keep their cast unless you change it there."); elevenList = null; await refresh(true); }) }, "Save voices"))
+        : h("button", { onclick: attempt(loadVoices) }, "Change voices")));
+    // Start a production from an approved Reel script.
+    const pick = h("select", { id: "prodpick" }, P.approved_reels.map((r) => h("option", { value: r.id }, `${r.date} · ${r.topic}`)));
+    out.push(h("h2", null, "Produce an approved Reel"), h("div", { className: "card" },
+      P.approved_reels.length ? h("div", { className: "row" }, h("label", { className: "grow" }, "Approved Reel script", pick),
+        h("button", { className: "primary", onclick: attempt(async () => { await api(`clients/${clientId}/productions`, "POST", { item_id: $("prodpick").value }); toast("Scene plan ready. Check it, then render a preview."); await refresh(true); }) }, "Plan scenes"))
+        : h("p", { className: "soft" }, "No approved Reel scripts yet. Approve a Reel in Approvals first; only approved scripts are produced.")));
+    if (!P.productions.length) return out;
+    out.push(h("h2", null, "Productions"));
+    for (const p of P.productions) {
+      const busy = p.running;
+      const pct = p.progress.total ? Math.round((p.progress.done / p.progress.total) * 100) : 0;
+      const eta = p.progress.eta_seconds != null && busy ? ` · about ${p.progress.eta_seconds > 90 ? Math.round(p.progress.eta_seconds / 60) + " min" : p.progress.eta_seconds + " s"} left` : "";
+      const anim = (who, sc) => h("span", null, h("select", { id: `pa-${p.id}-${sc.n}-${who}` }, cfg[who].animations.map((a) => h("option", { value: a.name, selected: a.name === sc[who].animation }, a.name))),
+        h("select", { id: `pe-${p.id}-${sc.n}-${who}` }, cfg[who].expressions.map((e) => h("option", { value: e.name, selected: e.name === sc[who].expression }, e.name))));
+      const shots = ["duo_wide", "duo_medium", "low_angle", "claude_close", "human_close", "human_medium"], moves = ["static", "push_in", "pull_out", "pan_left", "pan_right", "orbit"];
+      const sceneRows = p.scenes.map((sc, i) => {
+        const st = p.state[i];
+        return h("tr", null,
+          h("td", null, String(sc.n), h("br"), h("small", { className: "soft" }, st.frames ? `${(st.frames / 30).toFixed(1)} s` : "")),
+          h("td", null, h("strong", null, sc.speaker === "claude" ? "Claude" : sc.speaker === "human" ? "Human" : "–"), h("br"),
+            sc.dialogue ? h("textarea", { id: `pl-${p.id}-${sc.n}`, rows: 3, cols: 28, defaultValue: sc.dialogue, value: sc.dialogue }) : h("em", { className: "soft" }, "No line"),
+            st.audio ? h("audio", { controls: true, preload: "none", src: `/production/${p.id}/line/${sc.n}.wav?v=${encodeURIComponent(st.audio.file.slice(-12))}`, style: "width:200px;display:block" }) : null,
+            st.audio ? h("small", { className: "soft" }, `${st.audio.voice.label}${st.audio.timed ? " · word timings" : ""}`) : null),
+          h("td", null, h("select", { id: `ps-${p.id}-${sc.n}` }, shots.map((x) => h("option", { value: x, selected: x === sc.camera.shot }, x.replace("_", " ")))), h("br"),
+            h("select", { id: `pm-${p.id}-${sc.n}` }, moves.map((x) => h("option", { value: x, selected: x === sc.camera.move }, x.replace("_", " "))))),
+          h("td", null, "Claude ", anim("claude", sc), h("br"), "Human ", anim("human", sc)),
+          h("td", null, h("small", null, sc.visual), sc.props.length ? h("small", { className: "soft" }, h("br"), sc.background) : null),
+          h("td", null,
+            h("button", { disabled: busy, onclick: attempt(async () => {
+              const line = $(`pl-${p.id}-${sc.n}`);
+              if (line && line.value.trim() !== sc.dialogue) await api(`clients/${clientId}/productions/${p.id}`, "POST", { action: "edit_line", scene: sc.n, dialogue: line.value.trim() });
+              await api(`clients/${clientId}/productions/${p.id}`, "POST", { action: "edit_scene", scene: sc.n, shot: $(`ps-${p.id}-${sc.n}`).value, move: $(`pm-${p.id}-${sc.n}`).value,
+                claude: { animation: $(`pa-${p.id}-${sc.n}-claude`).value, expression: $(`pe-${p.id}-${sc.n}-claude`).value },
+                human: { animation: $(`pa-${p.id}-${sc.n}-human`).value, expression: $(`pe-${p.id}-${sc.n}-human`).value } });
+              toast(`Scene ${sc.n} saved. Only this scene is redone on the next render.`); await refresh(true);
+            }) }, "Save scene"),
+            sc.dialogue ? h("button", { disabled: busy, onclick: post(p.id, { action: "regenerate_line", scene: sc.n }, `Scene ${sc.n}'s line will be recorded again on the next render.`) }, "New take") : null));
+      });
+      const output = (q) => {
+        const o = p.outputs[q];
+        if (!o) return null;
+        const failed = o.checks.filter((c) => !c.ok);
+        return h("div", { className: "card" }, h("h4", null, q === "final" ? "Final Reel (1080 × 1920)" : "Preview (540 × 960)", " ", tag(failed.length ? "FAILED" : "COMPLETED")),
+          h("div", { className: "row" }, h("video", { className: "clipplayer", src: `/production/${p.id}/reel-${q}.mp4?v=${encodeURIComponent(o.made_at)}`, controls: true, playsInline: true }),
+            h("div", { className: "grow" }, h("ul", { className: "checks" }, o.checks.map((c) => h("li", { className: c.ok ? "" : "bad" }, `${c.ok ? "✓" : "✗"} ${c.name}: ${c.detail}`))),
+              h("p", null, h("a", { href: `/production/${p.id}/reel-${q}.mp4?download` }, "Download MP4"), ` · ${o.seconds.toFixed(1)} s · made ${when(o.made_at)}`))));
+      };
+      out.push(h("div", { className: "card" },
+        h("h3", null, p.topic, " ", tag(p.status === "AWAITING_APPROVAL" ? "AWAITING_APPROVAL" : p.status === "APPROVED" ? "APPROVED" : p.status === "FAILED" || p.status === "CANCELLED" ? "FAILED" : p.status.endsWith("READY") ? "COMPLETED" : "PENDING"), " ", h("small", { className: "soft" }, p.status.replaceAll("_", " ").toLowerCase())),
+        busy || p.progress.total ? [h("p", null, p.progress.label, busy ? ` · ${pct}%${eta}` : ""), busy ? h("div", { className: "prodbar" }, h("div", { style: `width:${pct}%` })) : null] : null,
+        p.error ? h("p", { className: "error" }, p.error) : null,
+        h("div", { className: "row" },
+          h("button", { className: "primary", disabled: busy || !P.blender || p.status === "APPROVED", onclick: post(p.id, { action: "render", quality: "preview" }, "Rendering the preview. Unchanged scenes and voices are reused.") }, "Render preview"),
+          h("button", { disabled: busy || !p.outputs.preview || p.status === "APPROVED", title: p.outputs.preview ? "" : "Render and check a preview first", onclick: post(p.id, { action: "render", quality: "final" }, "Rendering the final Reel. This takes a while: about 6 to 7 seconds of rendering per video frame.") }, "Render final"),
+          busy ? h("button", { onclick: post(p.id, { action: "cancel" }, "Cancelling. Finished voices and scenes are kept.") }, "Cancel render") : null,
+          h("label", null, h("input", { type: "checkbox", checked: p.subtitles, disabled: busy, onchange: (e) => post(p.id, { action: "subtitles", on: e.target.checked })() }), " Subtitles")),
+        details("scenes" + p.id, h("span", null, `Script and scenes (${p.scenes.length})`),
+          h("p", { className: "soft" }, "Edit a line, the camera or a character's animation and expression, then save the scene. Only changed scenes are rendered again."),
+          h("table", { className: "scenes" }, h("tr", null, ["#", "Line", "Camera", "Characters", "Visual", ""].map((x) => h("th", null, x))), sceneRows)),
+        output("preview"), output("final"),
+        p.status === "AWAITING_APPROVAL" ? h("div", { className: "row" },
+          h("button", { className: "primary", onclick: post(p.id, { action: "approve" }, "Approved for manual publishing. Download it and post it yourself; nothing was posted.") }, "Approve Reel"),
+          h("input", { id: `prej-${p.id}`, placeholder: "What should change?" }),
+          h("button", { onclick: attempt(async () => { await api(`clients/${clientId}/productions/${p.id}`, "POST", { action: "reject", note: $(`prej-${p.id}`).value }); await refresh(true); }) }, "Reject")) : null,
+        p.decision ? h("p", { className: "soft" }, `${p.decision.action === "approve" ? "Approved" : "Rejected"} ${when(p.decision.at)}${p.decision.note ? `: ${p.decision.note}` : ""}`) : null));
+    }
+    return out;
+  },
   characters() {
     const lib = state.characters;
     if (!lib) return [h("p", { className: "soft" }, "Loading the characters…")];
@@ -841,7 +940,8 @@ async function refresh(force) {
   if (!clientId) return;
   const asked = clientId, next = await api(`clients/${asked}`);
   if (view === "growth") next.growth = await api(`clients/${asked}/growth?${new URLSearchParams(growthQuery)}`);
-  if (view === "characters") next.characters = await api("characters");
+  if (view === "characters" || view === "production") next.characters = await api("characters");
+  if (view === "production") next.production = await api(`clients/${asked}/productions`);
   if (asked !== clientId) return;
   state = next;
   draw(force);
