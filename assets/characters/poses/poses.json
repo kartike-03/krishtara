@@ -1,0 +1,175 @@
+{
+ "note": "Transparent cut-outs of the permanent characters, made by scripts/make-poses.ts from models/kishtara_duo.blend.",
+ "poses": [
+  {
+   "id": "claude-happy",
+   "who": "claude",
+   "label": "Claude, happy",
+   "mood": "friendly, pleased, welcoming",
+   "crop": "full",
+   "file": "claude-happy.png",
+   "width": 810,
+   "height": 643
+  },
+  {
+   "id": "claude-excited",
+   "who": "claude",
+   "label": "Claude, excited bounce",
+   "mood": "excited, celebrating, a win",
+   "crop": "full",
+   "file": "claude-excited.png",
+   "width": 800,
+   "height": 635
+  },
+  {
+   "id": "claude-thinking",
+   "who": "claude",
+   "label": "Claude, thinking",
+   "mood": "thinking, planning, working it out",
+   "crop": "full",
+   "file": "claude-thinking.png",
+   "width": 805,
+   "height": 639
+  },
+  {
+   "id": "claude-confused",
+   "who": "claude",
+   "label": "Claude, head tilt",
+   "mood": "confused, sceptical, 'really?'",
+   "crop": "full",
+   "file": "claude-confused.png",
+   "width": 807,
+   "height": 629
+  },
+  {
+   "id": "claude-surprised",
+   "who": "claude",
+   "label": "Claude, surprised",
+   "mood": "surprised, shocked, plot twist",
+   "crop": "full",
+   "file": "claude-surprised.png",
+   "width": 764,
+   "height": 610
+  },
+  {
+   "id": "claude-serious",
+   "who": "claude",
+   "label": "Claude, serious",
+   "mood": "serious, deadpan, the important rule",
+   "crop": "full",
+   "file": "claude-serious.png",
+   "width": 810,
+   "height": 643
+  },
+  {
+   "id": "human-pointing",
+   "who": "human",
+   "label": "Human, pointing",
+   "mood": "look at this, pointing at the idea beside him",
+   "crop": "full",
+   "file": "human-pointing.png",
+   "width": 345,
+   "height": 1073
+  },
+  {
+   "id": "human-explaining",
+   "who": "human",
+   "label": "Human, explaining",
+   "mood": "explaining, presenting, here's how",
+   "crop": "half",
+   "file": "human-explaining.png",
+   "width": 702,
+   "height": 1162
+  },
+  {
+   "id": "human-confused",
+   "who": "human",
+   "label": "Human, confused",
+   "mood": "confused, lost, the relatable problem",
+   "crop": "half",
+   "file": "human-confused.png",
+   "width": 709,
+   "height": 1168
+  },
+  {
+   "id": "human-frustrated",
+   "who": "human",
+   "label": "Human, frustrated",
+   "mood": "frustrated, the pain point, it is not working",
+   "crop": "half",
+   "file": "human-frustrated.png",
+   "width": 709,
+   "height": 1219
+  },
+  {
+   "id": "human-laughing",
+   "who": "human",
+   "label": "Human, laughing",
+   "mood": "laughing, the joke landed, relief",
+   "crop": "half",
+   "file": "human-laughing.png",
+   "width": 709,
+   "height": 1219
+  },
+  {
+   "id": "human-surprised",
+   "who": "human",
+   "label": "Human, surprised",
+   "mood": "surprised, mind blown, wait what",
+   "crop": "half",
+   "file": "human-surprised.png",
+   "width": 744,
+   "height": 1199
+  },
+  {
+   "id": "human-thinking",
+   "who": "human",
+   "label": "Human, thinking",
+   "mood": "thinking, deciding, the question",
+   "crop": "half",
+   "file": "human-thinking.png",
+   "width": 644,
+   "height": 1258
+  },
+  {
+   "id": "human-happy",
+   "who": "human",
+   "label": "Human, happy and nodding",
+   "mood": "agreeing, satisfied, it worked",
+   "crop": "full",
+   "file": "human-happy.png",
+   "width": 407,
+   "height": 1150
+  },
+  {
+   "id": "human-head",
+   "who": "human",
+   "label": "Human, head (chat avatar)",
+   "mood": "avatar for chat bubbles",
+   "crop": "head",
+   "file": "human-head.png",
+   "width": 819,
+   "height": 1031
+  },
+  {
+   "id": "duo-talking",
+   "who": "duo",
+   "label": "Claude and the Human talking",
+   "mood": "conversation, teamwork, the two of them together",
+   "crop": "full",
+   "file": "duo-talking.png",
+   "width": 801,
+   "height": 1004
+  },
+  {
+   "id": "duo-laughing",
+   "who": "duo",
+   "label": "Claude and the Human laughing",
+   "mood": "fun ending, both celebrating",
+   "crop": "full",
+   "file": "duo-laughing.png",
+   "width": 810,
+   "height": 959
+  }
+ ]
+}
